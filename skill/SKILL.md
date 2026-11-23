@@ -53,6 +53,8 @@ pult wait BATCH_ID
 
 It runs until the user clicks **Send review** in Pult, then prints the whole review and exits, so the review lands in the chat that sent the batch: read it, look at the images and act on it (see below). Meanwhile Pult shows "waiting for your review". Once the review arrives, Pult shows "working" (in the top bar, at the batch and in the video). Post short updates there: `pult progress BATCH_ID "Rendering v6 with music B"` (one sentence per bigger step). Do not run `pult wait` in the foreground and do not loop `pult status`. If the batch gets deleted it exits with code 2.
 
+If the chat gets restarted (the Claude app restarts, the chat reloads) and `pult wait` dies with it, the Pult review guard (`pult guard`, a Claude Code hook the installer adds) still delivers the review: it wakes the chat with the review text. Handle it exactly like a `pult wait` result.
+
 If your agent cannot run background tasks, skip `pult wait` and tell the user to say "check Pult" when they are done. Reviews never disappear: `pult status` finds them. `revize.md` also says which chat sent the batch (`local_…`).
 
 ## Read reviews ("check Pult")

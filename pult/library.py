@@ -398,6 +398,24 @@ def waiting(bid_or_dir):
         return False
 
 
+DELIVERED = ".delivered"
+
+
+def claim_review(folder):
+    """Revizi do chatu doručí jen jeden (pult wait, nebo hlídač): kdo první vytvoří značku, doručuje."""
+    try:
+        fd = os.open(os.path.join(folder, DELIVERED), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except OSError:
+        return False
+    os.write(fd, ("%s %d\n" % (now_iso(), os.getpid())).encode())
+    os.close(fd)
+    return True
+
+
+def delivered(folder):
+    return os.path.exists(os.path.join(folder, DELIVERED))
+
+
 WORKING = "claude-working.json"
 
 

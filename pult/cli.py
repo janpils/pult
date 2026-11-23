@@ -328,6 +328,20 @@ def newer_python():
     return None
 
 
+def review_text(bid, r):
+    """Revize tak, jak ji dostane chat Claude (pult wait i hlídač)."""
+    out = ["New review in Pult: %s (%s)\nFolder: %s\n" % (r["title"], r.get("by") or "", r["folder"])]
+    try:
+        with open(r["md"], encoding="utf-8") as f:
+            out.append(f.read())
+    except OSError:
+        pass
+    out.append("The frame images with drawings are in the review folder.\n"
+               "Pult now shows the user that you are working. Post short updates (one sentence): pult progress %s \"…\"\n"
+               "When done: pult archive \"%s\" -m \"what is done\"" % (bid, r["folder"]))
+    return "\n".join(out)
+
+
 def cmd_wait(a):
     """Čeká, až uživatel odešle revizi dávky, a vypíše ji (Claude to pouští na pozadí → revize přijde do chatu)."""
     bid = a.batch
@@ -341,21 +355,16 @@ def cmd_wait(a):
     try:
         while True:
             if time.time() - last > 15:  # značka pro Pult: „Claude čeká na revizi“
-                library.save_json(mark, {"pid": os.getpid(), "since": library.now_iso(), "origin": origin()})
+                library.save_json(mark, {"pid": os.getpid(), "since": library.now_iso(), "origin": origin(), "by": "wait"})
                 last = time.time()
             new = [r for r in library.reviews(include_archived=True) if r.get("batch") == bid and r["name"] not in seen]
             if new:
                 r = new[-1]
+                if not library.claim_review(r["folder"]):  # mezitím ji do chatu doručil hlídač (pult guard)
+                    print("The review %s was already delivered to this chat by the Pult guard." % r["name"])
+                    return
                 library.set_working(bid, r["name"])  # Pult ukáže „Claude pracuje“
-                print("New review in Pult: %s (%s)\nFolder: %s\n" % (r["title"], r.get("by") or "", r["folder"]))
-                try:
-                    with open(r["md"], encoding="utf-8") as f:
-                        print(f.read())
-                except OSError:
-                    pass
-                print("The frame images with drawings are in the review folder.\n"
-                      "Pult now shows the user that you are working. Post short updates (one sentence): pult progress %s \"…\"\n"
-                      "When done: pult archive \"%s\" -m \"what is done\"" % (bid, r["folder"]))
+                print(review_text(bid, r))
                 return
             b = library.load_json(os.path.join(d, "batch.json"), {})
             if b.get("status") == "dismissed":
@@ -370,6 +379,141 @@ def cmd_wait(a):
             os.remove(mark)
         except OSError:
             pass
+
+
+def pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def cmd_guard(a):
+    """Hlídač revizí pro jeden chat Claude Code (hook SessionStart a Stop s asyncRewake).
+
+    `pult wait` běží jako proces na pozadí chatu. Restart appky Claude, znovunačtení chatu nebo pád ho
+    zabije a revize pak do chatu nedojde. Hlídač se spouští znovu při každém startu chatu a na konci
+    každé jeho odpovědi: když dorazí revize dávky z tohoto chatu a žádný `pult wait` na ni nečeká,
+    vypíše ji a skončí kódem 2. Claude Code tím chat probudí, i když zrovna nic nedělá.
+    """
+    info = {}
+    if not sys.stdin.isatty():
+        try:
+            info = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            info = {}
+    sid = a.session or info.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not sid or not library.safe_id(sid):
+        return
+    gdir = os.path.join(config.config_dir(), "guards")
+    os.makedirs(gdir, exist_ok=True)
+    pidf = os.path.join(gdir, sid + ".pid")
+    try:
+        owner = int(os.environ.get("CLAUDE_PID") or 0) or os.getppid()  # proces Claude Code tohoto chatu
+    except ValueError:
+        owner = os.getppid()
+    old = library.load_json(pidf, {})
+    if old.get("pid") != os.getpid() and pid_alive(old.get("pid")) and old.get("owner") == owner:
+        return  # pro tenhle chat už hlídač běží
+    library.save_json(pidf, {"pid": os.getpid(), "owner": owner, "since": library.now_iso()})
+    logf = os.path.join(gdir, "guard.log")
+
+    def glog(msg):
+        try:
+            if os.path.getsize(logf) > 200000:
+                os.replace(logf, logf + ".1")
+        except OSError:
+            pass
+        try:
+            with open(logf, "a", encoding="utf-8") as f:
+                f.write("%s %s pid %d: %s\n" % (library.now_iso(), sid[:8], os.getpid(), msg))
+        except OSError:
+            pass
+
+    import signal  # noqa: PLC0415
+
+    def stop(signum, _frame):
+        glog("signal %d" % signum)
+        sys.exit(0)  # úklid ve finally (značka „čeká“, pid soubor)
+    for sg in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", None)):
+        if sg:
+            signal.signal(sg, stop)
+    started = False
+    others = set()
+    from datetime import datetime, timedelta  # noqa: PLC0415
+    fresh = (datetime.now() - timedelta(days=3)).isoformat(timespec="seconds")
+    marked = set()
+    mine = {}  # dávky z tohoto chatu: id → otevřená?
+    scanned = 0
+    try:
+        while True:
+            if not pid_alive(owner) or os.getppid() == 1:
+                glog("chat process ended")
+                return  # chat skončil (restart appky, zavření chatu)
+            if time.time() - scanned > 30:
+                mine = {}
+                for name in (os.listdir(library.davky()) if os.path.isdir(library.davky()) else []):
+                    b = library.load_json(os.path.join(library.davky(), name, "batch.json"), None)
+                    if b and (b.get("origin") or {}).get("session") == sid and b.get("status") != "dismissed":
+                        mine[name] = b.get("status") == "open"
+                scanned = time.time()
+                pending = [r for r in library.reviews() if r.get("batch") in mine and (r.get("submitted") or "") >= fresh
+                           and not library.delivered(r["folder"])
+                           and (library.working(library.batch_dir(r["batch"])) or {}).get("review") != r["name"]]
+                if not any(mine.values()) and not pending:
+                    if started:
+                        glog("nothing left to guard")
+                    return  # chat nemá v Pultu nic, na co by revize mohla přijít (hook ho spustí znovu po další odpovědi)
+                if not started:
+                    glog("start (%s), batches: %s" % (info.get("hook_event_name") or "manual", ", ".join(mine)))
+                    started = True
+                for bid, is_open in mine.items():  # „Claude čeká na revizi“, i když pult wait zemřel
+                    d = library.batch_dir(bid)
+                    mp = os.path.join(d, library.WAITING)
+                    m = library.load_json(mp, {})
+                    if is_open and (m.get("pid") == os.getpid() or not library.waiting(d)):
+                        library.save_json(mp, {"pid": os.getpid(), "since": library.now_iso(), "origin": {"session": sid}, "by": "guard"})
+                        marked.add(bid)
+            for r in library.reviews():
+                bid = r.get("batch")
+                if bid in others or (r.get("submitted") or "") < fresh:
+                    continue  # cizí chat, nebo stará revize z doby před hlídačem
+                if bid not in mine:  # dávka mohla vzniknout po posledním průchodu
+                    b = library.load_json(os.path.join(library.batch_dir(bid), "batch.json"), None) if library.safe_id(bid) else None
+                    if not b or (b.get("origin") or {}).get("session") != sid:
+                        others.add(bid)
+                        continue
+                    mine[bid] = False
+                d = library.batch_dir(bid)
+                m = library.load_json(os.path.join(d, library.WAITING), {})
+                if m.get("by") != "guard" and pid_alive(m.get("pid")) and library.waiting(d):
+                    continue  # běží normální pult wait, doručí ji sám
+                if (library.working(d) or {}).get("review") == r["name"] or library.delivered(r["folder"]):
+                    continue
+                if not library.claim_review(r["folder"]):
+                    continue
+                library.set_working(bid, r["name"])
+                glog("delivered %s" % r["name"])
+                sys.stderr.write("Pult: the user sent a review of your batch \"%s\". Your `pult wait` was not running "
+                                 "(the chat was restarted), so the Pult guard delivers it now. Process it right away.\n\n%s\n"
+                                 % (r["title"], review_text(bid, r)))
+                sys.stderr.flush()
+                sys.exit(2)
+            time.sleep(3)
+    finally:
+        for bid in marked:
+            mp = os.path.join(library.batch_dir(bid), library.WAITING)
+            if library.load_json(mp, {}).get("pid") == os.getpid():
+                try:
+                    os.remove(mp)
+                except OSError:
+                    pass
+        if library.load_json(pidf, {}).get("pid") == os.getpid():
+            try:
+                os.remove(pidf)
+            except OSError:
+                pass
 
 
 def notes_cs(n):
@@ -655,6 +799,9 @@ def main():
     pw.add_argument("batch")
     pw.add_argument("--timeout", type=float, default=0, help="max hours (0 = no limit)")
     pw.set_defaults(fn=cmd_wait)
+    pgd = sub.add_parser("guard", help="review guard for one Claude Code chat (run by the SessionStart/Stop hook)")
+    pgd.add_argument("--session", help="chat session ID (otherwise read from the hook input)")
+    pgd.set_defaults(fn=cmd_guard)
     ps = sub.add_parser("status", help="server and review status")
     ps.add_argument("--json", action="store_true")
     ps.set_defaults(fn=cmd_status)

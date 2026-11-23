@@ -521,7 +521,59 @@ def install_claude(shim, port):
     return ", ".join(skills), ", ".join(mds)
 
 
+GUARD_EVENTS = ("SessionStart", "Stop")
+
+
+def claude_settings_paths():
+    out = [os.path.join(claude_dir(), "settings.json")]
+    env = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "")
+    if env and os.path.isdir(env):
+        p = os.path.join(env, "settings.json")
+        if all(os.path.realpath(p) != os.path.realpath(x) for x in out):
+            out.append(p)
+    return out
+
+
+def is_guard(h):
+    c = (h or {}).get("command") or ""
+    return c.rstrip().endswith(" guard") and "pult" in c.lower()
+
+
+def set_guard_hooks(path, shim):
+    """Hlídač revizí: hook SessionStart a Stop (asyncRewake) spouští `pult guard`. Když restart chatu zabije
+    `pult wait`, hlídač revizi stejně doručí a chat probudí. shim=None hooky odebere."""
+    if not os.path.exists(path) and not shim:
+        return False
+    try:
+        cur = load_json(path) if os.path.exists(path) else {}
+    except ValueError:
+        cur = None
+    if not isinstance(cur, dict):
+        say("! %s is not valid JSON, skipping the Pult review guard" % path)
+        return False
+    hooks = cur.setdefault("hooks", {}) if shim else (cur.get("hooks") or {})
+    for ev in GUARD_EVENTS:
+        groups = [g for g in (hooks.get(ev) or []) if isinstance(g, dict)]
+        kept = []
+        for g in groups:
+            hs = [h for h in (g.get("hooks") or []) if not is_guard(h)]
+            if hs:
+                kept.append(dict(g, hooks=hs))
+        if shim:
+            kept.append({"hooks": [{"type": "command", "command": '"%s" guard' % shim, "asyncRewake": True, "timeout": 604800}]})
+        if kept:
+            hooks[ev] = kept
+        else:
+            hooks.pop(ev, None)
+    if not hooks:
+        cur.pop("hooks", None)
+    save_json(path, cur)
+    return True
+
+
 def remove_claude():
+    for p in claude_settings_paths():
+        set_guard_hooks(p, None)
     bases = [(claude_dir(), "CLAUDE.md"), (os.path.join(HOME, ".codex"), "AGENTS.md")]
     if os.environ.get("CODEX_HOME"):
         bases.append((os.path.expanduser(os.environ["CODEX_HOME"]), "AGENTS.md"))
@@ -654,6 +706,9 @@ def install(a):
     if not a.no_claude:
         skill, md = install_claude(shim, port)
         say("✓ AI agents: skill %s · instructions in %s" % (skill, md))
+        done = [p for p in claude_settings_paths() if set_guard_hooks(p, shim)]
+        if done:
+            say("✓ Review guard (Claude Code hook, reviews arrive even after a chat restart): %s" % ", ".join(done))
     if a.dictation:
         say("… Dictation: installing speech-to-text (Whisper large-v3-turbo), may take a few minutes")
         r = subprocess.run([python_exe(), os.path.join(app, "cli.py"), "dictation", "install"], env=dict(os.environ, PULT_CONFIG=config.config_path()))
