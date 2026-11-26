@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 jobs = queue.Queue()
 emit = lambda msg: None  # noqa: E731  (nastaví server: rozešle zprávu všem prohlížečům)
 _check = {"t": 0.0, "v": None}
-_proc = {"p": None, "used": 0.0, "lock": threading.Lock()}
+_proc = {"p": None, "model": None, "used": 0.0, "lock": threading.Lock()}
 
 
 def log(*a):
@@ -259,19 +259,22 @@ def cloud():
 
 
 # ---------- proces s modelem (drží se načtený, po 10 min nečinnosti se ukončí) ----------
-def _worker():
+def _worker(model=None):
+    cfg = config.load()
+    m = model if model is not None else (cfg.get("asr_model") or "")
     p = _proc["p"]
-    if p and p.poll() is None:
+    if p and p.poll() is None and _proc.get("model") == m:
         return p
+    if p:
+        stop_worker()  # běží jiný model (záloha za ElevenLabs nebo změna v nastavení)
     py = asr_python()
     if not py:
         raise RuntimeError(status()["reason"] or "přepis není nainstalovaný")
-    cfg = config.load()
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     ff = config.tool("ffmpeg")
     if ff:  # modely si zvuk načítají přes ffmpeg
         env["PATH"] = os.path.dirname(ff) + os.pathsep + env.get("PATH", "")
-    p = subprocess.Popen([py, os.path.join(HERE, "asr.py"), "--serve", "--model", cfg.get("asr_model") or ""],
+    p = subprocess.Popen([py, os.path.join(HERE, "asr.py"), "--serve", "--model", m],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                          encoding="utf-8", bufsize=1, env=env, creationflags=library.NO_WINDOW)
     hello = json.loads(p.stdout.readline() or "{}")  # první řádek až po načtení modelu (poprvé se i stahuje)
@@ -279,7 +282,16 @@ def _worker():
         p.kill()
         raise RuntimeError(hello.get("error") or "model se nenačetl")
     _proc["p"] = p
+    _proc["model"] = m
     return p
+
+
+def local_model():
+    """Lokální model pro zálohu, když nejde ElevenLabs (None, když přepis na Macu není nainstalovaný)."""
+    if not asr_python():
+        return None
+    av = [m for m in status().get("available") or [] if m != "elevenlabs"]
+    return "whisper-large" if "whisper-large" in av else (av[0] if av else None)
 
 
 # slovník pro přepis: výrazy z revizí videa, ať je Whisper píše správně
@@ -305,10 +317,10 @@ def prompt_for(bid, meta, items):
     return " ".join(p for p in parts + [prev] if p.strip())[-600:]
 
 
-def transcribe(wav, prompt=None):
+def transcribe(wav, prompt=None, model=None):
     with _proc["lock"]:
         for attempt in (1, 2):
-            p = _worker()
+            p = _worker(model)
             try:
                 p.stdin.write(json.dumps({"path": wav, "prompt": prompt}) + "\n")
                 p.stdin.flush()
@@ -488,7 +500,24 @@ def process(bid, sid):
         t0 = time.time()
         b, _nt = library.get_batch(bid)
         items = {it["n"]: it for it in b.get("items", [])}
-        segs = el_transcribe(wav) if cloud() else transcribe(wav, prompt_for(bid, meta, items))
+        if cloud():
+            try:
+                segs = el_transcribe(wav)
+            except Exception as e:  # noqa: BLE001
+                # podruhé (nebo hned, když chyba sama nezmizí: klíč, faktura) přepíše diktát lokální Whisper
+                lm = local_model() if (int(meta.get("tries") or 0) >= 1 or not transient(e)) else None
+                if not lm:
+                    raise
+                log("Diktování: ElevenLabs nejde (%s), přepisuju lokálně (%s)" % (e, lm))
+                emit({"type": "dictation", "batch": bid, "id": sid, "from": meta.get("from"), "state": "local", "model": lm})
+                try:
+                    segs = transcribe(wav, prompt_for(bid, meta, items), model=lm)
+                except Exception as e2:  # noqa: BLE001
+                    log("Diktování: lokální přepis taky selhal:", e2)
+                    raise e from e2
+                meta.update(engine=lm, cloud_error=str(e))
+        else:
+            segs = transcribe(wav, prompt_for(bid, meta, items))
         added = []
         for c in to_comments(meta, segs, items):
             change = library.apply_op(bid, {"op": "comment.set", "comment": c})

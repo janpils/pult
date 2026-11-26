@@ -194,6 +194,10 @@ async function upload(seg) {
 // zprávy ze serveru (přepis hotový / chyba)
 export function onMessage(m) {
   if (m.state === "queued" || !st.pending.has(m.id)) return;
+  if (m.state === "local") {  // ElevenLabs nejde: přepis dělá lokální Whisper
+    toast("ElevenLabs nejde, přepisuju diktát lokálně Whisperem.", { ms: 5000 });
+    return;
+  }
   if (m.state === "retry") {  // úsek zůstává ve frontě, server ho zkusí znovu sám
     if (m.first) toast("Přepis diktátu se nepovedl (síť nebo ElevenLabs). Zkouším to znovu, nic se neztratí.", { ms: 6000 });
     return;
