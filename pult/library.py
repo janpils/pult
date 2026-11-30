@@ -510,6 +510,102 @@ def update_item(bid, n, **fields):
     return None
 
 
+AUDIO = {".wav", ".aif", ".aiff", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".caf"}
+
+
+def stem_name(s):
+    return re.sub(r"[\s\x00-\x1f]+", " ", str(s or "")).strip()[:30]
+
+
+def stems_for(items, numbered=None, seq=None):
+    """Stemy z pult add: {"N": {název: cesta}} k položce #N, bez čísla k prvnímu přidanému videu."""
+    out = {}
+    for k, v in (numbered or {}).items():
+        if isinstance(v, dict):
+            out.setdefault(str(int(k)), {}).update(v)
+    first = next((it for it in items if it.get("kind") == "video"), None)
+    if seq and first:
+        for v in seq:
+            if isinstance(v, dict):
+                out.setdefault(str(first["n"]), {}).update(v)
+    return out
+
+
+def add_stems(bid, by_n):
+    """Zvukové stopy (dialog, efekty, hudba…) k videu. Revizor si v Pultu namíchá hlasitosti a pošle je v revizi.
+    Prázdná cesta stem smaže. Vrací {n: [stemy]}."""
+    d = batch_dir(bid)
+    out, queue_n = {}, []
+    with lock:
+        b = load_json(os.path.join(d, "batch.json"), {})
+        for k, stems in (by_n or {}).items():
+            it = next((x for x in b.get("items", []) if str(x["n"]) == str(k)), None)
+            if not it or it.get("kind") != "video":
+                raise ValueError("Stemy jdou jen k videu (položka #%s)." % k)
+            cur = it.setdefault("stems", [])
+            for name, src in (stems or {}).items():
+                name = stem_name(name)
+                if not name:
+                    continue
+                cur[:] = [x for x in cur if x["name"].lower() != name.lower()]
+                if not src:
+                    continue
+                src = os.path.abspath(os.path.expanduser(str(src)))
+                if not os.path.isfile(src):
+                    raise ValueError("Stem nenalezen: %s" % src)
+                cur.append({"name": name, "source": src, "state": "queued"})
+            if len(cur) > 8:
+                raise ValueError("Nejvýš 8 stemů u jedné položky.")
+            if not cur:
+                it.pop("stems", None)
+            out[it["n"]] = list(cur)
+            if it.get("state") == "ready" and any(x.get("state") != "ready" for x in cur):
+                queue_n.append(it["n"])
+        save_json(os.path.join(d, "batch.json"), b)
+    for n in queue_n:
+        jobs.put((bid, n, "stems"))
+    return out
+
+
+def prepare_stems(bid, n, emit):
+    """Stemy na FLAC 48 kHz (bezeztrátově, bez posunu na začátku, prohlížeč je dekóduje přesně na vzorek)."""
+    d = batch_dir(bid)
+    b = load_json(os.path.join(d, "batch.json"), {})
+    it = next((x for x in b.get("items", []) if x["n"] == n), None)
+    if not it or it.get("state") != "ready":
+        return
+    ffmpeg = config.tool("ffmpeg")
+    for i, st in enumerate(it.get("stems") or []):
+        if st.get("state") == "ready" and os.path.isfile(os.path.join(d, st.get("file") or "")):
+            continue
+        rel = "media/%02d_stem_%s.flac" % (n, uuid.uuid4().hex[:6])
+        err = None
+        if not ffmpeg:
+            err = "Chybí ffmpeg."
+        elif not os.path.isfile(st["source"]):
+            err = "Soubor nenalezen: %s" % st["source"]
+        else:
+            r = run([ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i", st["source"], "-map", "0:a:0", "-vn",
+                     "-ac", "2", "-ar", "48000", "-c:a", "flac", "-compression_level", "5", os.path.join(d, rel)], timeout=1800)
+            if r.returncode != 0:
+                err = ((r.stderr or "") if isinstance(r.stderr, str) else "ffmpeg selhal")[-300:] or "ffmpeg selhal"
+        with lock:
+            b = load_json(os.path.join(d, "batch.json"), {})
+            cur = next((x for x in b.get("items", []) if x["n"] == n), {})
+            for x in cur.get("stems") or []:
+                if x["name"] == st["name"] and x["source"] == st["source"]:
+                    x.update(state="error", error=err) if err else x.update(state="ready", file=rel, error=None)
+            save_json(os.path.join(d, "batch.json"), b)
+        emit({"type": "item", "batch": bid, "item": cur})
+
+
+def run_job(job, emit):
+    if len(job) > 2 and job[2] == "stems":
+        prepare_stems(job[0], job[1], emit)
+    else:
+        prepare(job[0], job[1], emit)
+
+
 def prepare(bid, n, emit):
     """Připraví jednu položku: náhled, miniatura, metadata."""
     d = batch_dir(bid)
@@ -565,7 +661,10 @@ def prepare(bid, n, emit):
         fields = dict(file=rel, thumb=("thumb/%s.jpg" % base) if has_thumb else rel, width=info.get("width"),
                       height=info.get("height"), state="ready", progress=1, error=None)
     fields["rw"], fields["rh"] = review_size(fields.get("width"), fields.get("height"))
-    emit({"type": "item", "batch": bid, "item": update_item(bid, n, **fields)})
+    done = update_item(bid, n, **fields)
+    emit({"type": "item", "batch": bid, "item": done})
+    if done and any(x.get("state") != "ready" for x in done.get("stems") or []):
+        prepare_stems(bid, n, emit)
 
 
 jobs = queue.Queue()
@@ -589,9 +688,10 @@ def _may_restart():
 
 def worker(emit):
     while True:
-        bid, n = jobs.get()
+        job = jobs.get()
+        bid, n = job[0], job[1]
         try:
-            prepare(bid, n, emit)
+            run_job(job, emit)
         except FileNotFoundError:
             pass
         except PermissionError as e:
@@ -621,6 +721,8 @@ def requeue_unfinished():
         for it in (b or {}).get("items", []):
             if it.get("state") in ("queued", "processing"):
                 jobs.put((bid, it["n"]))
+            elif it.get("state") == "ready" and any(x.get("state") != "ready" for x in it.get("stems") or []):
+                jobs.put((bid, it["n"], "stems"))
 
 
 def notes_path(d):
@@ -632,6 +734,8 @@ def load_notes(d):
     nt.setdefault("strokes", {})
     nt.setdefault("comments", {})
     nt.setdefault("verdicts", {})
+    nt.setdefault("mix", {})
+    nt.setdefault("ramp", {})
     nt.setdefault("rev", 0)
     return nt
 
@@ -641,7 +745,7 @@ def summary(b, nt):
     first = next((it for it in items if it.get("thumb")), None)
     keys = {(s["n"], s["frame"]) for s in nt["strokes"].values()}
     last_sub = (b.get("submissions") or [{}])[-1].get("at", "")
-    changed = [x for x in list(nt["strokes"].values()) + list(nt["comments"].values()) if (x.get("at") or "") > last_sub]
+    changed = [x for x in list(nt["strokes"].values()) + list(nt["comments"].values()) + list(nt["mix"].values()) + list(nt["ramp"].values()) if (x.get("at") or "") > last_sub]
     return {"id": b["id"], "title": b.get("title", b["id"]), "created": b.get("created", ""), "status": b.get("status", "open"),
             "status_at": b.get("status_at"), "count": len(items), "videos": sum(1 for it in items if it["kind"] == "video"),
             "ready": sum(1 for it in items if it.get("state") == "ready"),
@@ -651,7 +755,8 @@ def summary(b, nt):
             "rejected": sum(1 for v in nt["verdicts"].values() if v.get("v") == "no"),
             "thumb": first and "/media/%s/%s" % (b["id"], first["thumb"]), "updated": nt.get("updated") or b.get("created"),
             "waiting": waiting(os.path.join(davky(), b["id"])), "origin": bool(b.get("origin")), "label": b.get("label"),
-            "working": working(os.path.join(davky(), b["id"])), "claude_done": b.get("claude_done")}
+            "working": working(os.path.join(davky(), b["id"])), "claude_done": b.get("claude_done"),
+            "questions": sum(1 for q in b.get("questions") or [] if not q.get("answer"))}
 
 
 def list_batches():
@@ -692,7 +797,7 @@ def clean_agent_notes(notes):
         except (TypeError, ValueError):
             continue
         if n >= 0:
-            out[str(n)] = str(v or "").strip()[:3000]
+            out[str(n)] = str(v or "").strip()[:8000]
     return out
 
 
@@ -709,6 +814,91 @@ def set_agent_notes(bid, notes):
         b["agent_notes"] = cur
         save_json(os.path.join(d, "batch.json"), b)
     return cur
+
+
+# ---------- tvary křivek (galerie, oblíbené revizora) ----------
+def curve_shapes_path():
+    return os.path.join(config.config_dir(), "curve_shapes.json")
+
+
+def load_curve_shapes():
+    v = load_json(curve_shapes_path(), [])
+    return v if isinstance(v, list) else []
+
+
+def save_curve_shapes(shapes):
+    out = []
+    for x in (shapes or [])[:60]:
+        try:
+            o, i = [float(v) for v in x["o"][:2]], [float(v) for v in x["i"][:2]]
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        out.append({"id": re.sub(r"[^\w-]", "", str(x.get("id") or uuid.uuid4().hex[:8]))[:20] or uuid.uuid4().hex[:8],
+                    "name": re.sub(r"\s+", " ", str(x.get("name") or "Můj tvar")).strip()[:40],
+                    "o": [max(0.01, min(1.0, o[0])), max(-5.0, min(20.0, o[1]))],
+                    "i": [max(0.01, min(1.0, i[0])), max(-5.0, min(20.0, i[1]))]})
+    save_json(curve_shapes_path(), out)
+    return out
+
+
+# ---------- otázky od Clauda (odpověď přímo v Pultu) ----------
+def add_question(bid, text, n=0, choices=None):
+    text = str(text or "").strip()[:4000]
+    if not text:
+        raise ValueError("prázdná otázka")
+    q = {"id": uuid.uuid4().hex[:8], "n": int(n or 0), "text": text, "at": now_iso(),
+         "choices": [str(c).strip()[:200] for c in (choices or []) if str(c).strip()][:8]}
+    d = batch_dir(bid)
+    with lock:
+        b = load_json(os.path.join(d, "batch.json"), {})
+        b.setdefault("questions", []).append(q)
+        save_json(os.path.join(d, "batch.json"), b)
+    return q
+
+
+def answer_question(bid, qid, text, by=""):
+    d = batch_dir(bid)
+    with lock:
+        b = load_json(os.path.join(d, "batch.json"), {})
+        q = next((x for x in b.get("questions") or [] if x["id"] == qid), None)
+        if not q:
+            raise ValueError("otázka nenalezena")
+        text = str(text or "").strip()[:4000]
+        if text:
+            q["answer"] = {"text": text, "by": str(by or "")[:60], "at": now_iso()}
+        else:
+            q.pop("answer", None)
+        save_json(os.path.join(d, "batch.json"), b)
+        return b.get("questions") or []
+
+
+def set_item_names(bid, names):
+    """Názvy variant od Clauda (pult add --name, pult name): {"2": "Rychlý zoom"}. Prázdný název ho smaže."""
+    d = batch_dir(bid)
+    with lock:
+        b = load_json(os.path.join(d, "batch.json"), {})
+        cur = b.get("item_names") or {}
+        for k, v in clean_agent_notes(names).items():
+            v = " ".join(v.split())[:120]
+            if k == "0":
+                continue
+            if v:
+                cur[k] = v
+            else:
+                cur.pop(k, None)
+        b["item_names"] = cur
+        save_json(os.path.join(d, "batch.json"), b)
+    return cur
+
+
+def names_for(items, numbered=None, seq=None):
+    """pult add --name: "2: Rychlý zoom" platí pro položku #02, název bez čísla pro další přidaný soubor v pořadí."""
+    out = dict(numbered or {})
+    for it, name in zip(items or [], seq or []):
+        n = it.get("n") if isinstance(it, dict) else it
+        if n is not None and name:
+            out.setdefault(str(n), name)
+    return out
 
 
 LABELS = ("red", "yellow", "green", "blue", "white", "black")
@@ -769,7 +959,7 @@ def dismiss_settled(bid, note=""):
         if status != "open":
             return {"ok": False, "title": title, "reason": "its review was already sent"}
         nt = load_notes(d)
-        if b.get("submissions") or any(_filled(nt[k]) for k in ("strokes", "comments", "verdicts")):
+        if b.get("submissions") or any(_filled(nt[k]) for k in ("strokes", "comments", "verdicts", "mix", "ramp")):
             return {"ok": False, "title": title, "reason": "it has someone's drawings, comments or verdicts"}
         b["status"], b["status_at"] = "dismissed", now_iso()
         if note:
@@ -861,6 +1051,34 @@ def apply_op(bid, op):
             else:
                 out["verdict"] = None
                 nt["verdicts"].pop(n, None)
+        elif kind == "ramp":  # pokus: křivky rychlosti a zoomu (klíče jako v AE + tabulka po snímcích)
+            n = str(int(op["n"]))
+            out["n"] = int(n)
+            r = op.get("ramp")
+            if isinstance(r, dict) and len(json.dumps(r)) < 3_000_000:
+                r = {k: r.get(k) for k in ("speed", "zoom", "cx", "cy", "out", "dur", "table")}
+                r.update(by=str(op.get("by") or "")[:60], at=now_iso())
+                out["ramp"] = nt["ramp"][n] = r
+            else:
+                out["ramp"] = None
+                nt["ramp"].pop(n, None)
+        elif kind == "mix":  # hlasitosti stemů v dB (0 = jak to poslal agent)
+            n = str(int(op["n"]))
+            out["n"] = int(n)
+            gains = {}
+            for k, v in (op.get("gains") or {}).items():
+                k = stem_name(k)
+                try:
+                    v = max(-60.0, min(12.0, round(float(v) * 2) / 2))
+                except (TypeError, ValueError):
+                    continue
+                if k and v:
+                    gains[k] = v
+            if gains:
+                out["mix"] = nt["mix"][n] = {"gains": gains, "by": str(op.get("by") or "")[:60], "at": now_iso()}
+            else:
+                out["mix"] = None
+                nt["mix"].pop(n, None)
         else:
             raise ValueError("neznámá změna")
         nt["rev"] += 1
@@ -983,8 +1201,15 @@ def submit(bid, overlays, by):
                           "verdict": (verdicts.get(it["n"]) or {}).get("v"), "verdict_by": (verdicts.get(it["n"]) or {}).get("by"),
                           "width": it.get("src_width") or it.get("width"), "height": it.get("src_height") or it.get("height"),
                           "fps": it.get("fps"), "duration": it.get("duration"),
-                          "agent_note": (b.get("agent_notes") or {}).get(str(it["n"]))} for it in b.get("items", [])],
+                          "agent_note": (b.get("agent_notes") or {}).get(str(it["n"])),
+                          "label": (b.get("item_names") or {}).get(str(it["n"])),
+                          "stems": [x["name"] for x in it.get("stems") or []] or None,
+                          "mix": (nt["mix"].get(str(it["n"])) or {}).get("gains"),
+                          "mix_by": (nt["mix"].get(str(it["n"])) or {}).get("by"),
+                          "mix_changed": ((nt["mix"].get(str(it["n"])) or {}).get("at") or "") > prev,
+                          "ramp": ramp_out(folder, it, nt["ramp"].get(str(it["n"])))} for it in b.get("items", [])],
                "agent_note": (b.get("agent_notes") or {}).get("0"),
+               "questions": b.get("questions") or [],
                "notes": rows}
         save_json(os.path.join(folder, "revize.json"), rev)
         with open(os.path.join(folder, "revize.md"), "w", encoding="utf-8") as f:
@@ -994,6 +1219,51 @@ def submit(bid, overlays, by):
         save_json(os.path.join(d, "batch.json"), b)
     return {"folder": folder, "name": os.path.basename(folder), "notes": len(rows),
             "drawings": sum(r["drawings"] for r in rows), "comments": sum(len(r["comments"]) for r in rows)}
+
+
+def ramp_out(folder, it, r):
+    """Křivky do revize: klíče (bez tabulky) a CSV snímek po snímku pro agenta, který stříhá v kódu."""
+    if not r or not isinstance(r.get("table"), dict):
+        return None
+    t = r["table"]
+    fps = float(t.get("fps") or it.get("fps") or 30)
+    name = "rampa_%02d.csv" % it["n"]
+    src, zoom = t.get("src") or [], t.get("zoom") or []
+    with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+        f.write("out_frame,out_time,src_time,src_frame,speed_pct,zoom_pct\n")
+        for i, s in enumerate(src):
+            nxt = src[i + 1] if i + 1 < len(src) else None
+            prv = src[i - 1] if i else None
+            sp = ((nxt - s) if nxt is not None else (s - prv) if prv is not None else 1 / fps) * fps
+            f.write("%d,%.4f,%.4f,%d,%.1f,%.2f\n" % (i, (i + 0.5) / fps, s, int(s * fps + 1e-4), sp * 100, zoom[i] if i < len(zoom) else 100))
+    return {"csv": name, "out": r.get("out"), "dur": r.get("dur"), "cx": r.get("cx"), "cy": r.get("cy"),
+            "speed": r.get("speed"), "zoom": r.get("zoom"), "by": r.get("by"), "frames": len(src)}
+
+
+def ramp_md(rm):
+    def t(x):
+        return ("%.2f s" % x).replace(".", ",")
+    def p(x):
+        return "%d %%" % round(x * 100)
+    L = ["- **Křivky od revizora%s** (nakreslené nad tvým renderem, takže časy i rychlosti jsou vztažené k němu):" % ((" (%s)" % rm["by"]) if rm.get("by") else ""),
+         "  - Snímek po snímku: `%s` (%d snímků). Pro každý výstupní snímek vezmi z renderu snímek v čase `src_time` a zvětši ho na `zoom_pct` kolem středu %d %% / %d %% (zleva / shora). Nemusíš nic počítat."
+         % (rm["csv"], rm["frames"], round((rm.get("cx") or 0.5) * 100), round((rm.get("cy") or 0.5) * 100)),
+         ]
+    if abs((rm.get("out") or 0) - (rm.get("dur") or 0)) > 0.005:
+        L.append("  - Délka výstupu: %s místo %s." % (t(rm.get("out") or 0), t(rm.get("dur") or 0)))
+    ks = (rm.get("speed") or {}).get("keys") or []
+    if ks:
+        L.append("  - Rychlost (Time Remap, klíče jako v After Effects: čas výstupu → čas v renderu, rychlost dovnitř/ven, vliv dovnitř/ven):")
+        for i, k in enumerate(ks):
+            last = i == len(ks) - 1
+            L.append("    - %s → %s · rychlost %s / %s · vliv %s / %s" % (t(k["x"]), t(k["y"]), p(k["si"]) if i else "-", "-" if last else p(k["so"]),
+                                                                 p(k["ii"]) if i else "-", "-" if last else p(k["io"])))
+    zs = (rm.get("zoom") or {}).get("keys") or []
+    if zs and (len(zs) > 1 or abs(zs[0]["y"] - 100) > 1e-3):
+        L.append("  - Zoom (klíče: čas výstupu → měřítko, vliv dovnitř/ven):")
+        for k in zs:
+            L.append("    - %s → %d %% · vliv %s / %s" % (t(k["x"]), round(k["y"]), p(k["ii"]), p(k["io"])))
+    return L
 
 
 def review_md(rev):
@@ -1014,17 +1284,37 @@ def review_md(rev):
     if rev.get("agent_note"):
         lines.append("- Tvoje poznámka k dávce (revizor ji v Pultu viděl): %s" % rev["agent_note"].replace("\n", " "))
     lines.append("")
+    if rev.get("questions"):
+        lines.append("## Odpovědi na tvoje otázky")
+        for q in rev["questions"]:
+            a = q.get("answer")
+            lines.append("- **%s%s**" % (("#%02d: " % q["n"]) if q.get("n") else "", q["text"].replace("\n", " ")))
+            lines.append("  - %s" % (("%s: %s" % (a.get("by") or "revizor", a["text"].replace("\n", " "))) if a else "bez odpovědi"))
+        lines.append("")
     by_n = {}
     for r in notes:
         by_n.setdefault(r["n"], []).append(r)
     for it in rev["items"]:
         meta = it["kind"] if it["kind"] == "image" else "video %s fps, %s s" % (round(it.get("fps") or 0, 3), round(it.get("duration") or 0, 2))
-        lines.append("## #%02d %s" % (it["n"], it.get("name") or ""))
+        lines.append("## #%02d %s" % (it["n"], "%s (%s)" % (it["label"], it.get("name") or "") if it.get("label") else it.get("name") or ""))
         lines.append("- %s · %s×%s · %s%s" % (meta, it.get("width"), it.get("height"), V.get(it.get("verdict")),
                                              (" (%s)" % it["verdict_by"]) if it.get("verdict_by") else ""))
         lines.append("- Zdroj: `%s`" % it.get("source"))
         if it.get("agent_note"):
             lines.append("- Tvoje poznámka u položky: %s" % it["agent_note"].replace("\n", " "))
+        if it.get("stems"):
+            mix = it.get("mix") or {}
+            if mix:
+                parts = ["%s %s dB" % (k, ("%+.1f" % v).replace(".0", "").replace("-", "−").replace(".", ",")) for k, v in mix.items()]
+                same = [k for k in it["stems"] if k not in mix]
+                lines.append("- **Hlasitosti stemů** od revizora%s: %s%s. Změna oproti tomu, jak jsi stemy poslal (0 dB = beze změny), platí pro celou položku%s." % (
+                    (" (%s)" % it["mix_by"]) if it.get("mix_by") else "", ", ".join(parts),
+                    ("; beze změny: " + ", ".join(same)) if same else "",
+                    "" if it.get("mix_changed") or not rev.get("previous_submission") else "; beze změny od minulé revize"))
+            else:
+                lines.append("- Stemy (%s): hlasitosti revizor neměnil." % ", ".join(it["stems"]))
+        if it.get("ramp"):
+            lines.extend(ramp_md(it["ramp"]))
         for r in by_n.get(it["n"], []):
             where = "%s (%.3f s, snímek %d)" % (r["tc"], r["time"], r["frame"]) if r.get("tc") else ("obrázek" if r["kind"] == "image" else "celé video")
             head = "- **%s**" % where
@@ -1043,7 +1333,7 @@ def review_md(rev):
                                                    " (vyřešeno)" if c.get("resolved") else "", c["text"].replace("\n", " ") or "(bez textu)",
                                                    (" · příloh%s: %s" % ("a" if len(att) == 1 else "y", ", ".join("`%s`" % x for x in att))) if att else ""))
         lines.append("")
-    if not notes and not any(it.get("verdict") for it in rev["items"]):
+    if not notes and not any(it.get("verdict") or it.get("mix") or it.get("ramp") for it in rev["items"]):
         lines.append("Bez připomínek: dávka prošla a je schválená.")
     return "\n".join(lines) + "\n"
 

@@ -29,6 +29,33 @@ pult add -t "Short clear title" file1.png video.mp4 folder/
 - Only outputs to review or approve belong on Pult (drafts, versions, renders). No study material, references or helper frames.
 - One batch = one thing to review (variants of one banner, versions of one video). Do not mix unrelated things.
 
+## Name every variant (`--name`, `pult name`)
+
+When a batch has more than one item (variants, versions), give each one a short name. Pult shows it under the thumbnail and above the player instead of the file name, and the review comes back with it, so the user can tell the variants apart and refer to them.
+
+```
+pult add -t "Intro zoom" --name "Fast zoom" --name "Slow zoom with ramp" --name "No zoom" a.mp4 b.mp4 c.mp4
+pult add -t "Intro zoom" --name "2: Slow zoom with ramp" a.mp4 b.mp4   # by item number
+pult name BATCH_ID -i 2 "New name"     # rename later (empty text deletes it)
+```
+
+- Names without a number go to the files in order. Two to five words: what makes this variant different, not the batch title again.
+- A single item needs no name.
+
+## Audio stems: the reviewer mixes the volumes (`--stem`, `pult stems`)
+
+When a video has a mix the reviewer may want to adjust (dialogue vs. music vs. effects), send its stems too. Pult then shows a **Stem mix** button: the reviewer moves a slider per stem while the video plays, and the review comes back with the changes in dB, for example "hudba −4 dB, efekty +2 dB" (0 dB = as you sent it, for the whole item).
+
+```
+pult add -t "Reel v3" --stem "dialog=dialog.wav" --stem "music=music.wav" --stem "sfx=sfx.wav" reel.mp4
+pult add -t "Reel v3" --stem "2:music=music_b.wav" a.mp4 b.mp4     # stem of item #02
+pult stems BATCH_ID -i 1 music=music_v2.wav                         # add or replace later (music= deletes it)
+```
+
+- Each stem is a full-length audio file (wav, mp3, m4a, flac…) that starts at 0:00 of the video and together with the others makes the mix in the video. Two to five stems, short names (dialog, music, sfx, voice).
+- Without a number the stems go to the first video in that `pult add`.
+- Apply the dB changes from the review to the stem levels and render again. Only worth it when the mix is in question; skip stems for silent or finished-sound videos.
+
 ## Your note in Pult (`-m`, `--item-note`, `pult note`)
 
 Write what matters for the review straight into Pult: the user sees it at the top of the Notes panel for the batch and the open item, without switching to the chat.
@@ -39,9 +66,26 @@ pult note BATCH_ID "new text"          # note for the whole batch (empty text de
 pult note BATCH_ID -i 2 "new text"     # for item #02
 ```
 
-- Only the essentials: what changed since the last version, what to focus on, a known issue or doubt. One to three short sentences, not your whole chat answer.
+- Pult shows the note as Markdown, so structure it: `**bold**` for the key point, `- ` bullets for separate things, a short `### heading` when there are sections, and an emoji at the start of a line where it helps scanning (✂️ cut, 🎵 music, ⚠️ known issue, 👉 what to check). Keep it short: what changed, what to focus on, known issues. Not your whole chat answer.
+- Multi-line text: `pult note BATCH_ID - <<'EOF'` … `EOF` reads it from stdin.
 - For variants, write the differences per item (`--item-note`), shared things for the batch (`-m`).
 - In the review (`revize.md`) you get your notes back, so you know what the reviewer reacted to.
+
+## Ask the user in Pult (`--ask`, `pult ask`)
+
+When you have a question about the batch (which variant to continue with, whether to keep the music, a detail you could not decide), ask it **in Pult, not only in the chat**: the user is looking at the videos there and answers right next to them.
+
+```
+pult add -t "Intro v4" --ask "Keep the logo animation at the start, or cut straight to the hook?" a.mp4
+pult ask BATCH_ID "Which music fits better?" -c "A: piano" -c "B: synth"     # options become buttons
+pult ask BATCH_ID -i 2 "Is the zoom on #02 too fast?"                          # question about item #02
+```
+
+- The question shows in the Claude box in Pult with an answer field (and buttons for `-c` options). Markdown works.
+- When the user answers, your background `pult wait` ends and prints the answer. Act on it, then **run `pult wait BATCH_ID` again in the background**, because the review itself is still to come.
+- Answers also come back in `revize.md` (section "Odpovědi na tvoje otázky").
+- `pult ask … --wait` waits for that one answer (run it in the background) when you have no `pult wait` running.
+- Ask only what you really need, one question per thing, short and concrete.
 
 ## Reviews straight into this chat (`pult wait`)
 
@@ -71,6 +115,7 @@ pult reviews --json  # new reviews only
    - ✅ approved / ❌ rejected is the verdict for the whole item (for variants: picked and dropped). An item without notes or verdict is fine.
    - "beze změny od minulé revize" = unchanged since the last review: the note is older, not new.
    - Several authors = a team; names are on every note.
+   - **Křivky od revizora** (speed rampa a zoom nakreslené nad tvým renderem): klíče jsou v AE pojmech (rychlost, vliv), přesný průběh je v `rampa_NN.csv` snímek po snímku (`src_time` = který okamžik tvého renderu dát do výstupního snímku, `zoom_pct` = zvětšení kolem středu). Přerenderuj podle toho, ať už v kódu, nebo v AE či Resolve.
    - "(nadiktováno, přepis může mít chyby)" = dictated: the user spoke and speech-to-text transcribed it. Take the meaning, not the exact wording; guess misheard names and terms from context.
 3. Then make the changes. Send the new version to Pult again as a new batch (for example "Banner v3").
 4. Mark the review as done: `pult archive <review-folder> -m "what is done"` (or `all`). The user sees "done" with that message in Pult. If you picked the review up through `pult status` (without `pult wait`), first run `pult progress <review-folder>` so it shows you are working on it.
@@ -97,6 +142,8 @@ The user should not have to delete leftovers by hand. Do it yourself, but only f
 | `pult start` / `pult restart` / `pult stop` | server |
 | `pult reload` | reload Pult on all connected devices |
 | `pult update` | update Pult to the newest version from the repository it was installed from; the library and settings stay. Tell the user the new version and what changed. If it reports local changes or own commits, leave them and tell the user. `--from FOLDER` if the clone cannot be found |
+| `pult ask ID "question" [-c option]…` | ask the user right in Pult (see above) |
+| `pult stems ID -i N name=file…` | audio stems of video #N for the volume mixer (see above) |
 | `pult wait ID` | wait for the batch review (run in the background, see above) |
 | `pult progress ID "text"` | show "working" in Pult with a short message about what you are doing |
 | `pult dictation` | microphone dictation status; `pult dictation install` installs local speech-to-text (Whisper large-v3-turbo: mlx-whisper on Apple Silicon, faster-whisper elsewhere; on Mac also NVIDIA Parakeet TDT 0.6B v3; needs internet and a few GB); `pult dictation model whisper-turbo` / `parakeet-v3` switches the model (also Settings › Dictation); `pult dictation use /path/python` uses an existing environment |

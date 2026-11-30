@@ -42,6 +42,7 @@ function row(b) {
   if (b.errors) meta.push(`<span class="pill no">⚠ ${b.errors}</span>`);
   if (b.working) meta.push(`<span class="pill cl work" title="${esc(b.working.text || "Claude zapracovává revizi")}">${icon("spark")}pracuje</span>`);
   else if (b.claude_done && Date.now() - new Date(b.claude_done.at).getTime() < 30 * 60e3) meta.push(`<span class="pill cl done" title="${esc(b.claude_done.text || "Claude revizi zapracoval")}">${icon("spark")}hotovo</span>`);
+  if (b.questions) meta.push(`<span class="qm" title="Claude se ptá">❓ ${b.questions}</span>`);
   meta.push(`<span>${esc(ago(b.status !== "open" && b.status_at ? b.status_at : b.created))}</span>`);
   const th = b.thumb ? `style="background-image:url('${esc(b.thumb)}')"` : "";
   const lc = LABELS[b.label];

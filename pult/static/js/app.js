@@ -1,9 +1,11 @@
 // Pult: hlavní modul (spojení se serverem, navigace, pás položek, zkratky, lidé na pultu).
-const VERSION = "2.13.1";
-import { $, $$, S, store, api, dialog, clientId, clock, esc, icon, on, emit, toast, ago, plural, initials, isTouch, anyDialog, dialogs, closeMenu, menu, fmtTC, dbg } from "./core.js";
+const VERSION = "2.16.1";
+import { $, $$, S, store, api, dialog, clientId, clock, esc, icon, on, emit, toast, ago, plural, initials, isTouch, anyDialog, dialogs, closeMenu, menu, fmtTC, dbg, md } from "./core.js";
 import * as P from "./player.js";
 import * as D from "./draw.js";
 import * as N from "./notes.js";
+import * as Mix from "./mix.js";
+import * as Curves from "./curves.js";
 import { loadBatches, refreshSoon, renderList, pickFiles } from "./side.js";
 import * as Side from "./side.js";
 import * as Dict from "./dictate.js";
@@ -199,19 +201,15 @@ on("batches-loaded", renderWait);
 function renderItembar() {
   const it = P.item();
   $("#itemNo").textContent = it ? `#${String(it.n).padStart(2, "0")}` : "";
-  $("#itemName").textContent = it ? it.name : "";
+  const label = itemLabel(it);
+  $("#itemName").textContent = it ? label || it.name : "";
   renderAgentNote();
   renderAiMeta(it);
-  const fb = $("#fileBtn");
-  fb.hidden = !(it && it.state === "ready");
-  if (it) {
-    const what = it.kind === "video" ? "video" : "obrázek";
-    fb.title = isTouch ? `Sdílet nebo stáhnout ${what}` : `Sdílet ${what}: přetáhni ho do Zpráv, Mailu nebo Finderu, nebo klikni (zkopírovat, ukázat ve Finderu…)`;
-  }
   // jako ikona dokumentu v titulku okna na Macu: za název položky jde soubor rovnou vytáhnout
   $("#itemId").draggable = !!(it && it.state === "ready" && !isTouch);
   $("#itemId").title = it && it.state === "ready" && !isTouch ? "Přetáhni do Zpráv, Mailu nebo Finderu" : "";
   const m = [];
+  if (label) m.push(it.name);
   if (it && it.state === "ready") {
     const w = it.src_width || it.width, h = it.src_height || it.height;
     if (w) m.push(`${w}×${h}`);
@@ -221,7 +219,9 @@ function renderItembar() {
   $("#itemMeta").textContent = m.join(" · ");
   $(".itembar").style.visibility = it ? "" : "hidden";
 }
-// ---------- soubor ven z Pultu: přetáhnout do Zpráv, Mailu nebo Finderu, zkopírovat, sdílet ----------
+// název varianty od Clauda (pult add --name, pult name)
+const itemLabel = (it) => (it && S.batch && (S.batch.item_names || {})[String(it.n)]) || "";
+// ---------- soubor ven z Pultu: přetáhnout do Zpráv, Mailu nebo Finderu, ⌘C, pravým tlačítkem Ukázat ve Finderu ----------
 const fileUrl = (it) => `/api/file/${encodeURIComponent(S.batch.id)}/${it.n}`;
 const MIME = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mkv: "video/x-matroska", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", heic: "image/heic" };
 const mimeOf = (name) => MIME[(name.split(".").pop() || "").toLowerCase()] || "application/octet-stream";
@@ -235,51 +235,82 @@ function fileDrag(e, it) {
   const th = it.thumb && $(`#strip .st[data-n="${it.n}"] img`);
   if (th && th.complete) e.dataTransfer.setDragImage(th, th.width / 2, th.height / 2);
 }
-async function shareFile(it) {
-  toast("Připravuju soubor…");
-  try {
-    const blob = await (await fetch(fileUrl(it))).blob();
-    const f = new File([blob], it.name, { type: mimeOf(it.name) });
-    if (!navigator.canShare || !navigator.canShare({ files: [f] })) return toast("Tenhle prohlížeč sdílení souborů neumí");
-    await navigator.share({ files: [f], title: it.name });
-  } catch (e) { if (e && e.name !== "AbortError") toast("Sdílení se nepovedlo"); }
-}
-function fileMenu(anchor, it) {
-  const local = S.local;
-  menu(anchor, [
-    local && { label: "Kopírovat soubor (pak ⌘V ve Zprávách)", icon: "copy", run: async () => {
-      const r = await api("POST", "/api/copy-file", { id: S.batch.id, n: it.n }).catch(() => null);
-      toast(r && r.ok ? "Zkopírováno. Ve Zprávách dej ⌘V" : "Kopírování se nepovedlo");
-    } },
-    local && { label: "Ukázat ve Finderu", icon: "folder", run: () => api("POST", "/api/open", { what: "source", id: S.batch.id, n: it.n }) },
-    navigator.share && { label: "Sdílet…", icon: "send", run: () => shareFile(it) },
-    { label: "Stáhnout", icon: "install", run: () => { const a = document.createElement("a"); a.href = fileUrl(it); a.download = it.name; a.click(); } },
+function finderMenu(e, it) {
+  // jen na Macu, kde Pult běží (iPad a kolegové mají menu prohlížeče)
+  if (!S.local || !it || it.state !== "ready") return;
+  e.preventDefault();
+  menu({ x: e.clientX, y: e.clientY }, [
+    { label: "Ukázat ve Finderu", icon: "folder", run: () => api("POST", "/api/open", { what: "source", id: S.batch.id, n: it.n }) },
   ]);
 }
-$("#fileBtn").addEventListener("dragstart", (e) => fileDrag(e, P.item()));
 $("#itemId").addEventListener("dragstart", (e) => fileDrag(e, P.item()));
-$("#fileBtn").addEventListener("click", (e) => { const it = P.item(); if (it) fileMenu(e.currentTarget, it); });
+$("#stage").addEventListener("contextmenu", (e) => finderMenu(e, P.item()));
+$("#itemId").addEventListener("contextmenu", (e) => finderMenu(e, P.item()));
+$("#strip").addEventListener("contextmenu", (e) => { const el = e.target.closest(".st"); if (el) finderMenu(e, S.batch.items.find((x) => x.n === +el.dataset.n)); });
 $("#strip").addEventListener("dragstart", (e) => { const el = e.target.closest(".st"); if (el) fileDrag(e, S.batch.items.find((x) => x.n === +el.dataset.n)); });
 
-// poznámka od Clauda (pult add -m / --item-note, pult note): k dávce a k právě otevřené položce
+// poznámka od Clauda (pult add -m / --item-note, pult note) a jeho otázky (pult ask): k dávce a k otevřené položce.
+// Text je Markdown (tučně, odrážky, nadpisy, emoji). Na otázku se odpovídá rovnou tady.
+const qEdit = new Set();
 function renderAgentNote() {
   const el = $("#agentNote"), an = (S.batch && S.batch.agent_notes) || {}, it = P.item();
+  const drafts = {};
+  el.querySelectorAll("textarea[data-q]").forEach((t) => { if (t.value) drafts[t.dataset.q] = t.value; });
+  const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset.q : null;
   const parts = [];
-  if (an["0"]) parts.push(`<div class="an-t">${esc(an["0"])}</div>`);
-  if (it && an[String(it.n)]) parts.push(`<div class="an-t">${S.batch.items.length > 1 ? `<b>#${String(it.n).padStart(2, "0")}</b> ` : ""}${esc(an[String(it.n)])}</div>`);
+  if (an["0"]) parts.push(`<div class="an-t md">${md(an["0"])}</div>`);
+  if (it && an[String(it.n)]) parts.push(`<div class="an-t md">${S.batch.items.length > 1 ? `<span class="an-no">#${String(it.n).padStart(2, "0")}</span>` : ""}${md(an[String(it.n)])}</div>`);
+  const qs = ((S.batch && S.batch.questions) || []).filter((q) => !q.n || (it && q.n === it.n));
+  for (const q of qs) {
+    const a = q.answer, editing = !a || qEdit.has(q.id);
+    parts.push(`<div class="an-q${a ? " done" : ""}" data-id="${esc(q.id)}">
+      <div class="an-qt md">${q.n && S.batch.items.length > 1 ? `<span class="an-no">#${String(q.n).padStart(2, "0")}</span>` : ""}${md("❓ " + q.text)}</div>
+      ${a && !editing ? `<div class="an-a"><span class="dim">${esc(a.by || "Odpověď")}:</span> ${esc(a.text)} <button class="an-edit" data-edit="${esc(q.id)}">Upravit</button></div>` : `
+      ${(q.choices || []).length ? `<div class="an-ch">${q.choices.map((c) => `<button class="chip" data-pick="${esc(q.id)}" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}
+      <form class="an-f" data-q="${esc(q.id)}"><textarea data-q="${esc(q.id)}" rows="2" placeholder="Odpověz Claudovi… (Enter odešle)">${esc(drafts[q.id] != null ? drafts[q.id] : a ? a.text : "")}</textarea><button class="btn sm primary">Odpovědět</button></form>`}
+    </div>`);
+  }
   el.hidden = !parts.length;
-  el.innerHTML = parts.length ? `<div class="an-h">${icon("spark")}<span>Claude</span></div>${parts.join("")}` : "";
+  const open = qs.filter((q) => !q.answer).length;
+  el.innerHTML = parts.length ? `<div class="an-h">${icon("spark")}<span>Claude</span>${open ? `<span class="an-qn">❓ ${open === 1 ? "1 otázka" : open + " otázky"}</span>` : ""}<span class="grow"></span><button class="an-big" title="Víc místa pro poznámku">${el.classList.contains("big") ? "Zmenšit" : "Zvětšit"}</button></div>${parts.join("")}` : "";
+  if (focused) { const t = el.querySelector(`textarea[data-q="${focused}"]`); if (t) { t.focus(); t.selectionStart = t.selectionEnd = t.value.length; } }
   $("#notesBtn").classList.toggle("has-agent", parts.length > 0);
 }
+async function answerQ(id, text) {
+  try {
+    const r = await api("POST", `/api/batch/${encodeURIComponent(S.batch.id)}/answer`, { id, text, by: S.me.name, from: clientId });
+    S.batch.questions = r.questions; qEdit.delete(id); renderAgentNote();
+    toast(text ? "Odpověď poslaná Claudovi" : "Odpověď smazaná", { ms: 1400 });
+  } catch (e) { toast("Odpověď se nepodařilo uložit: " + e.message, { error: true }); }
+}
+$("#agentNote").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target.closest("form[data-q]"), t = f && f.querySelector("textarea");
+  if (t && t.value.trim()) answerQ(f.dataset.q, t.value.trim());
+});
+$("#agentNote").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && e.target.matches("textarea[data-q]")) { e.preventDefault(); e.target.form.requestSubmit(); }
+});
+$("#agentNote").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.pick) answerQ(b.dataset.pick, b.dataset.v);
+  else if (b.dataset.edit) { qEdit.add(b.dataset.edit); renderAgentNote(); const t = $(`#agentNote textarea[data-q="${b.dataset.edit}"]`); if (t) t.focus(); }
+  else if (b.classList.contains("an-big")) { $("#agentNote").classList.toggle("big"); store.set("agentBig", $("#agentNote").classList.contains("big")); renderAgentNote(); }
+});
+if (store.get("agentBig", false)) $("#agentNote").classList.add("big");
 
 function renderStrip() {
   const strip = $("#strip");
   if (!S.batch || S.batch.items.length < 2 && S.batch.items.every((x) => x.state === "ready")) { strip.innerHTML = ""; return; }
+  const named = S.batch.items.some((x) => itemLabel(x));
+  strip.classList.toggle("named", named);
   strip.innerHTML = S.batch.items.map((it) => {
-    const ready = it.state === "ready" && it.thumb;
+    const ready = it.state === "ready" && it.thumb, label = itemLabel(it);
     const inner = ready ? `<img loading="lazy" src="${P.media(it.thumb)}" alt="">` : icon(it.state === "error" ? "x" : it.kind === "video" ? "film" : "image");
-    const w = ready && it.width && it.height ? Math.round(Math.min(160, Math.max(36, (64 * it.width) / it.height))) : 96;
-    return `<button class="st${ready ? "" : " ph"}" data-n="${it.n}" title="${esc(it.name)}${ready ? " (přetáhni do Zpráv nebo Finderu)" : ""}" draggable="${ready}" style="width:${w}px">${inner}<span class="no">#${String(it.n).padStart(2, "0")}</span>
+    const w0 = ready && it.width && it.height ? Math.round(Math.min(160, Math.max(36, (64 * it.width) / it.height))) : 96;
+    const w = named ? Math.max(w0, 132) : w0;
+    return `<button class="st${ready ? "" : " ph"}" data-n="${it.n}" title="${label ? esc(label) + " · " : ""}${esc(it.name)}${ready ? " (přetáhni do Zpráv nebo Finderu)" : ""}" draggable="${ready}" style="width:${w}px">${inner}<span class="no">#${String(it.n).padStart(2, "0")}</span>${named ? `<span class="lb">${esc(label)}</span>` : ""}
       ${it.kind === "video" && ready ? `<span class="kind">${icon("play")}</span>` : ""}<span class="v"></span><span class="dots"></span>
       ${!ready && it.state !== "error" ? `<span class="pbar"><i style="width:${Math.round((it.progress || 0) * 100)}%"></i></span>` : ""}</button>`;
   }).join("");
@@ -336,7 +367,7 @@ async function copySelected() {
   if (!S.local) return toast("Kopírovat soubory jde jen na Macu, kde Pult běží. Tady je přetáhni nebo stáhni.");
   const r = await api("POST", "/api/copy-file", { id: S.batch.id, ns: items.map((it) => it.n) }).catch(() => null);
   const cnt = (r && r.count) || items.length;
-  if (!r || !r.ok) return toast("Kopírování se nepovedlo");
+  if (!r || !r.ok) return toast("Kopírování se nepovedlo (soubor nejde přečíst nebo na disku není místo)", { error: true });
   toast(cnt === 1 ? "Zkopírováno. Ve Zprávách dej ⌘V" : `Zkopírováno ${cnt} ${cnt < 5 ? "soubory" : "souborů"}. Ve Zprávách dej ⌘V`);
 }
 function selectAll() {
@@ -417,11 +448,13 @@ async function handle(m) {
       const was = S.batch.items[i].state;
       S.batch.items[i] = m.item;
       renderStrip();
-      if (m.item.n === S.n) { renderItembar(); if (was !== m.item.state || m.item.state !== "ready") P.showItem().then(() => N.updateAnchor()); }
+      if (m.item.n === S.n) { renderItembar(); if (was !== m.item.state || m.item.state !== "ready") P.showItem().then(() => N.updateAnchor()); else Mix.refresh(); }
       break;
     }
     case "items": if (S.batch && m.batch === S.batch.id) refreshBatch(); break;
     case "agent-notes": if (S.batch && m.batch === S.batch.id) { S.batch.agent_notes = m.notes; renderAgentNote(); } break;
+    case "questions": if (S.batch && m.batch === S.batch.id) { S.batch.questions = m.questions; renderAgentNote(); } break;
+    case "item-names": if (S.batch && m.batch === S.batch.id) { S.batch.item_names = m.names; renderItembar(); renderStrip(); } break;
     case "progress": {
       if (!S.batch || m.batch !== S.batch.id) return;
       const it = S.batch.items.find((x) => x.n === m.n);

@@ -83,6 +83,8 @@ function applyLocal(b) {
   else if (b.op === "comment.set" && b.comment) nt.comments[b.comment.id] = { at: new Date().toISOString(), resolved: false, ...(nt.comments[b.comment.id] || {}), ...b.comment };
   else if (b.op === "comment.del") delete nt.comments[b.id];
   else if (b.op === "verdict") { if (b.v) nt.verdicts[b.n] = { v: b.v, by: b.by, at: new Date().toISOString() }; else delete nt.verdicts[b.n]; }
+  else if (b.op === "ramp") { nt.ramp = nt.ramp || {}; if (b.ramp) nt.ramp[b.n] = { ...b.ramp, by: b.by, at: new Date().toISOString() }; else delete nt.ramp[b.n]; }
+  else if (b.op === "mix") { nt.mix = nt.mix || {}; const g = Object.fromEntries(Object.entries(b.gains || {}).filter(([, v]) => v)); if (Object.keys(g).length) nt.mix[b.n] = { gains: g, by: b.by, at: new Date().toISOString() }; else delete nt.mix[b.n]; }
 }
 
 // změna od serveru (moje potvrzená nebo cizí)
@@ -94,6 +96,8 @@ export function applyChange(c, own) {
   else if (c.op === "comment.set" && c.comment) { if (!own || nt.comments[c.comment.id]) nt.comments[c.comment.id] = { ...(nt.comments[c.comment.id] || {}), ...c.comment }; }
   else if (c.op === "comment.del") delete nt.comments[c.id];
   else if (c.op === "verdict") { if (c.verdict) nt.verdicts[c.n] = c.verdict; else if (c.verdict === null) delete nt.verdicts[c.n]; }
+  else if (c.op === "ramp" && !own) { nt.ramp = nt.ramp || {}; if (c.ramp) nt.ramp[c.n] = c.ramp; else delete nt.ramp[c.n]; }
+  else if (c.op === "mix" && !own) { nt.mix = nt.mix || {}; if (c.mix) nt.mix[c.n] = c.mix; else delete nt.mix[c.n]; emit("mix"); }
   if (!own) emit("notes");
 }
 function change(body) { op(body); }
@@ -357,7 +361,7 @@ $$("#verdict .vbtn").forEach((b) => (b.onclick = () => setVerdict(b.dataset.v)))
 function counts() {
   const frames = new Set(Object.values(S.notes.strokes).map((s) => `${s.n}:${s.frame}`));
   const vs = Object.values(S.notes.verdicts);
-  return { d: frames.size, c: Object.keys(S.notes.comments).length, ok: vs.filter((v) => v.v === "ok").length, no: vs.filter((v) => v.v === "no").length };
+  return { d: frames.size, c: Object.keys(S.notes.comments).length, ok: vs.filter((v) => v.v === "ok").length, no: vs.filter((v) => v.v === "no").length, m: Object.keys(S.notes.mix || {}).length, r: Object.keys(S.notes.ramp || {}).length };
 }
 export function summary() {
   const el = $("#submitSummary"), btn = $("#submitBtn");
@@ -367,6 +371,8 @@ export function summary() {
   if (c.c) parts.push(plural(c.c, "komentář", "komentáře", "komentářů"));
   if (c.ok) parts.push(`✓ ${c.ok}`);
   if (c.no) parts.push(`✕ ${c.no}`);
+  if (c.m) parts.push(plural(c.m, "mix stemů", "mixy stemů", "mixů stemů"));
+  if (c.r) parts.push(plural(c.r, "křivka", "křivky", "křivek"));
   const last = (S.batch.submissions || []).slice(-1)[0];
   const en = document.documentElement.lang === "en";
   const sent = S.batch.status === "done" && last ? `${en ? "Sent" : "Odesláno"} ${ago(last.at)}${last.by ? " (" + last.by + ")" : ""}. ` : "";
@@ -405,7 +411,9 @@ export async function submit() {
     }
     releaseOverlay();
     const r = await api("POST", `/api/batch/${encodeURIComponent(b.id)}/submit`, { overlays, by: S.me.name, from: clientId });
-    const what = r.notes ? plural(r.notes, "připomínka", "připomínky", "připomínek") : "bez připomínek";
+    const mixN = Object.keys(S.notes.mix || {}).length + Object.keys(S.notes.ramp || {}).length;
+    const what = [r.notes ? plural(r.notes, "připomínka", "připomínky", "připomínek") : mixN ? "" : "bez připomínek",
+      mixN ? plural(mixN, "mix stemů", "mixy stemů", "mixů stemů") : ""].filter(Boolean).join(", ");
     const waiting = (S.batches.find((x) => x.id === b.id) || {}).waiting;
     toast(waiting ? `Revize odeslána Claudovi do chatu, který dávku poslal (${what}).`
       : `Revize uložená (${what}). Claude ji uvidí, až mu napíšeš „koukni na pult“.`,

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Pult: lokální server (web aplikace, média, připomínky, revize pro Clauda, týmové sdílení v síti)."""
 import email.utils
+import hashlib
 import hmac
 import json
 import mimetypes
 import os
 import queue
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -25,7 +27,7 @@ import tls  # noqa: E402
 
 for ext, typ in ((".mp4", "video/mp4"), (".mov", "video/quicktime"), (".webp", "image/webp"), (".avif", "image/avif"),
                  (".webmanifest", "application/manifest+json"), (".js", "text/javascript"), (".mjs", "text/javascript"),
-                 (".css", "text/css"), (".svg", "image/svg+xml"), (".woff2", "font/woff2")):
+                 (".css", "text/css"), (".svg", "image/svg+xml"), (".woff2", "font/woff2"), (".flac", "audio/flac")):
     mimetypes.add_type(typ, ext)
 
 started = time.time()
@@ -455,6 +457,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.events()
             if path == "/api/status":
                 return self.send_json(status())
+            if path == "/api/curve-shapes":
+                return self.send_json({"shapes": library.load_curve_shapes()})
             if path == "/api/settings":
                 return self.send_json(settings_view(self.local()))
             if path == "/api/audio-output":
@@ -554,13 +558,15 @@ class Handler(BaseHTTPRequestHandler):
                 bid = library.create_batch(body.get("title"))
                 broadcast({"type": "batches", "batch": bid})
                 return self.send_json({"batch": bid})
-            m = re.match(r"/api/batch/([^/]+)/(items|status|dismiss|label|agent-notes|rename|submit|unsubmit)$", path)
+            m = re.match(r"/api/batch/([^/]+)/(items|status|dismiss|label|agent-notes|item-names|stems|ask|answer|rename|submit|unsubmit)$", path)
             if m:
                 return self.batch_action(m.group(1), m.group(2), body, frm)
             if path == "/api/add":
                 if not self.need_local():
                     return
                 return self.send_json(add_files(body))
+            if path == "/api/curve-shapes":
+                return self.send_json({"shapes": library.save_curve_shapes(body.get("shapes"))})
             if path == "/api/settings":
                 if not self.need_local():
                     return
@@ -601,8 +607,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.need_local():
                     return
                 ns = body.get("ns") or [body.get("n")]
-                paths = [p for p in (item_file(str(body.get("id")), int(n or 0))[0] for n in ns[:200]) if p]
-                return self.send_json({"ok": bool(paths) and copy_files(paths), "count": len(paths)})
+                files = [f for f in (item_file(str(body.get("id")), int(n or 0)) for n in ns[:200]) if f[0]]
+                paths = [p for p, _ in files]
+                return self.send_json({"ok": bool(paths) and copy_files(paths, [n for _, n in files]), "count": len(paths)})
             if path == "/api/trash/empty":
                 if not self.need_local():
                     return
@@ -662,6 +669,34 @@ class Handler(BaseHTTPRequestHandler):
             broadcast({"type": "batches", "batch": bid})
             broadcast({"type": "agent-notes", "batch": bid, "notes": notes})
             return self.send_json({"ok": True, "notes": notes})
+        if action == "item-names":  # pult name: název varianty
+            if not self.need_local():
+                return
+            names = library.set_item_names(bid, body.get("names") or {})
+            broadcast({"type": "item-names", "batch": bid, "names": names})
+            return self.send_json({"ok": True, "names": names})
+        if action == "ask":  # pult ask: otázka od Clauda
+            if not self.need_local():
+                return
+            q = library.add_question(bid, body.get("text"), body.get("n") or 0, body.get("choices"))
+            b, _ = library.get_batch(bid)
+            broadcast({"type": "questions", "batch": bid, "questions": b.get("questions") or []})
+            broadcast({"type": "batches", "batch": bid})
+            return self.send_json({"ok": True, "question": q})
+        if action == "answer":  # odpověď revizora přímo v Pultu
+            qs = library.answer_question(bid, str(body.get("id") or ""), body.get("text"), body.get("by"))
+            broadcast({"type": "questions", "batch": bid, "questions": qs, "from": frm})
+            broadcast({"type": "batches", "batch": bid})
+            return self.send_json({"ok": True, "questions": qs})
+        if action == "stems":  # pult stems: zvukové stopy k videu pro mixer
+            if not self.need_local():
+                return
+            r = library.add_stems(bid, {str(int(body.get("n") or 0)): body.get("stems") or {}})
+            b, _ = library.get_batch(bid)
+            for it in b.get("items", []):
+                if it["n"] in r:
+                    broadcast({"type": "item", "batch": bid, "item": it})
+            return self.send_json({"ok": True, "stems": {str(k): v for k, v in r.items()}})
         if action == "label":
             library.set_label(bid, body.get("label"))
             broadcast({"type": "batches", "batch": bid})
@@ -871,6 +906,12 @@ def add_files(body):
     items = library.add_items(bid, files, copy=bool(body.get("copy", config.load().get("copy_originals"))))
     if body.get("notes"):
         library.set_agent_notes(bid, body["notes"])
+    names = library.names_for(items, body.get("names"), body.get("names_seq"))
+    if names:
+        library.set_item_names(bid, names)
+    stems = library.stems_for(items, body.get("stems"), body.get("stems_seq"))
+    if stems:
+        library.add_stems(bid, stems)
     broadcast({"type": "batches", "batch": bid, "new": True})
     return {"batch": bid, "items": items, "folder": library.batch_dir(bid)}
 
@@ -963,9 +1004,48 @@ def copy_helper():
     return None
 
 
-def copy_files(paths):
+def clipboard_ready(paths, names=None):
+    """macOS: soubor z externího disku nebo z chráněné složky (Plocha, Dokumenty, Stažené, cloud) pomocník
+    pro schránku neotevře (bez povolení by schránka zůstala prázdná nebo by vyskočil dotaz). Server ho
+    přečíst umí, tak do schránky jde jeho dočasná kopie se stejným jménem v knihovně (schranka/).
+    Kopie starší než den se uklidí."""
+    home = os.path.expanduser("~")
+    guarded = ("/Volumes/",) + tuple(os.path.join(home, x) + os.sep for x in
+                                     ("Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"))
+    root = os.path.join(library.root(), "schranka")
+    if os.path.isdir(root):
+        for name in os.listdir(root):
+            old = os.path.join(root, name)
+            if time.time() - os.path.getmtime(old) > 86400:
+                shutil.rmtree(old, ignore_errors=True)
+    out = []
+    for p, name in zip(paths, names or [os.path.basename(p) for p in paths]):
+        # původní soubor nejde přečíst: item_file dal připravený náhled (01.png), do schránky ať jde pod pravým jménem
+        want = os.path.basename(p)
+        if name and name != want:
+            want = os.path.splitext(os.path.basename(name))[0] + os.path.splitext(p)[1]
+        if want == os.path.basename(p) and not os.path.abspath(p).startswith(guarded):
+            out.append(p)
+            continue
+        st = os.stat(p)
+        key = hashlib.sha1(("%s|%d|%d" % (p, st.st_size, int(st.st_mtime))).encode("utf-8", "surrogateescape")).hexdigest()[:12]
+        folder = os.path.join(root, key)
+        dst = os.path.join(folder, want)
+        if not (os.path.isfile(dst) and os.path.getsize(dst) == st.st_size):
+            os.makedirs(folder, exist_ok=True)
+            if shutil.disk_usage(folder).free < st.st_size + 2 * 1024 ** 3:
+                raise ValueError("Na disku není dost místa na kopii do schránky.")
+            shutil.copyfile(p, dst + ".tmp")
+            os.replace(dst + ".tmp", dst)
+        os.utime(folder)
+        out.append(dst)
+    return out
+
+
+def copy_files(paths, names=None):
     """Soubory do systémové schránky (jako ⌘C ve Finderu)."""
     if config.IS_MAC:
+        paths = clipboard_ready(paths, names)
         exe = copy_helper()
         if exe:
             try:

@@ -38,6 +38,10 @@ Update Pult: https://github.com/janpils/pult (follow "Updating" in INSTALL.md)
 - **Send the review to Claude:** when Claude sent the batch, the review lands straight in that chat. Pult then shows *Claude is working* with live progress and *Claude is done* when it's finished.
 - **Play in sync across devices:** your Mac and iPad switch items together; *Together* mode syncs playback for the whole team, with an audio offset slider for AirPods.
 - **Safe zones** for Instagram Reels, TikTok and YouTube Shorts (G).
+- **Speed ramps and zooms:** draw curves over a render like in After Effects (handles, Easy Ease, a gallery with your own favourites, a looping dot that previews the motion). The agent gets the keyframes and a frame-by-frame table and renders it again (Shift+F3, panel in Czech for now).
+- **Stem mix:** when the agent sends audio stems, set the volume of dialogue, music and effects while the video plays; the values come back in the review.
+- **Questions from the agent:** the agent asks right in Pult and you answer there; its notes show with headings, bullets and bold text. Variants can have names.
+- Copy files with ⌘C and paste them into Messages or Mail; right-click a video or image to show it in Finder.
 - **AI metadata check:** Pult warns when a file carries C2PA / IPTC "AI generated" markers (Instagram and YouTube use them to label posts as AI) and makes a clean copy without them.
 - **Team:** share on your network with an access code; everyone draws and comments live under their own name.
 - Czech and English interface (Settings › Profile).
@@ -54,7 +58,7 @@ The installer adds a `pult` command and a `pult` skill for Claude Code and Codex
 | `pult archive <review folder> -m "what's done"` | marks the review as done |
 | `pult status` | new reviews |
 
-Reviews are saved as `revize.md` plus images of the exact frames with your drawings, so the agent sees exactly what you marked. Also `pult note` (update your note in Pult), `pult reviews` and `pult doctor` (check the install).
+Reviews are saved as `revize.md` plus images of the exact frames with your drawings, so the agent sees exactly what you marked. Also `pult note` (update your note in Pult), `pult name` (name a variant), `pult stems` (audio stems so the reviewer can mix dialogue, music and effects volumes), `pult ask` (ask the user a question they answer right in Pult), `pult reviews` and `pult doctor` (check the install).
 
 ## Privacy
 

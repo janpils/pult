@@ -41,7 +41,7 @@ export const icon = (name, cls = "i") => `<svg class="${cls}"><use href="#i-${na
 export const isEN = () => document.documentElement.lang === "en";
 const NOUN = { "položka": ["item", "items"], "kresba": ["drawing", "drawings"], "tah": ["stroke", "strokes"], "komentář": ["comment", "comments"],
   "připomínka": ["note", "notes"], "dávka": ["batch", "batches"], "dávku": ["batch", "batches"], "soubor": ["file", "files"],
-  "video": ["video", "videos"], "obrázek": ["image", "images"], "revize": ["review", "reviews"] };
+  "video": ["video", "videos"], "obrázek": ["image", "images"], "revize": ["review", "reviews"], "mix stemů": ["stem mix", "stem mixes"] };
 export function plural(n, one, few, many) {
   if (isEN() && NOUN[one]) return `${n} ${n === 1 ? NOUN[one][0] : NOUN[one][1]}`;
   return `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
@@ -165,9 +165,15 @@ export function menu(anchor, items) {
     m.appendChild(b);
   }
   $("#layer").appendChild(m);
-  const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
-  m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + "px";
-  m.style.top = (r.bottom + mh + 8 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - mh - 6)) + "px";
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  if (anchor && typeof anchor.x === "number" && !anchor.getBoundingClientRect) {  // pravé tlačítko: menu u kurzoru
+    m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, anchor.x)) + "px";
+    m.style.top = (anchor.y + mh + 8 < innerHeight ? anchor.y : Math.max(8, anchor.y - mh)) + "px";
+  } else {
+    const r = anchor.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + "px";
+    m.style.top = (r.bottom + mh + 8 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - mh - 6)) + "px";
+  }
   setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
   function outside(e) { if (!m.contains(e.target)) closeMenu(); }
   m._off = () => document.removeEventListener("pointerdown", outside, true);
@@ -198,3 +204,30 @@ const dbgOn = /[?&]debug=1/.test(location.search) || store.get("debug", false);
 const dbgBuf = [];
 export function dbg(...a) { if (dbgOn) { dbgBuf.push([Date.now() % 100000, ...a]); if (dbgBuf.length > 400) dbgBuf.shift(); } }
 if (dbgOn) setInterval(() => { if (dbgBuf.length) api("POST", "/api/log", { client: clientId, ua: navigator.userAgent, events: dbgBuf.splice(0) }).catch(() => {}); }, 3000);
+
+// Jednoduchý Markdown pro texty od Clauda (poznámky, otázky): nadpisy, odrážky, číslované body, citace,
+// **tučně**, *kurzíva*, `kód`, odkazy. Nejdřív se všechno escapuje, takže HTML z textu nikdy neprojde.
+export function md(src) {
+  const inline = (t) => esc(t)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s.,!?:;)]|$)/g, "$1<em>$2</em>")
+    .replace(/(^|[\s(])_([^_\s][^_]*)_(?=[\s.,!?:;)]|$)/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const out = [];
+  let list = null, para = [];
+  const flushPara = () => { if (para.length) { out.push(`<p>${para.map(inline).join("<br>")}</p>`); para = []; } };
+  const flushList = () => { if (list) { out.push(`<${list.t}>${list.items.map((x) => `<li>${inline(x)}</li>`).join("")}</${list.t}>`); list = null; } };
+  for (const raw of String(src || "").replace(/\r/g, "").split("\n")) {
+    const line = raw.trimEnd();
+    let m;
+    if (!line.trim()) { flushPara(); flushList(); continue; }
+    if ((m = line.match(/^\s*#{1,4}\s+(.*)$/))) { flushPara(); flushList(); out.push(`<h5>${inline(m[1])}</h5>`); continue; }
+    if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { flushPara(); if (!list || list.t !== "ul") { flushList(); list = { t: "ul", items: [] }; } list.items.push(m[1]); continue; }
+    if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushPara(); if (!list || list.t !== "ol") { flushList(); list = { t: "ol", items: [] }; } list.items.push(m[1]); continue; }
+    if ((m = line.match(/^\s*>\s?(.*)$/))) { flushPara(); flushList(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); continue; }
+    flushList(); para.push(line);
+  }
+  flushPara(); flushList();
+  return out.join("");
+}

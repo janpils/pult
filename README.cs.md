@@ -38,6 +38,13 @@ Aktualizuj Pult: https://github.com/janpils/pult (postupuj podle části „Upda
 4. **Verdikt:** **S** schválit, **X** zamítnout (u variant: kterou chceš).
 5. **Odeslat revizi** (⌘/Ctrl + Enter). Když dávku poslal Claude a svítí štítek **Claude čeká na tvoji revizi**, dorazí mu revize rovnou do chatu. Jinak ji uvidí, až mu řekneš „koukni na Pult“.
 
+## Křivky, zvuk a otázky
+
+- **Speed rampa a zoom** (Shift+F3): nad hotovým renderem nakreslíš křivky jako v After Effects (táhla, Easy Ease, galerie tvarů s vlastními oblíbenými). Pohyb ukazuje tečka ve smyčce. Agent dostane klíče i tabulku po snímcích a přerenderuje to.
+- **Mix stemů:** když agent pošle zvukové stopy, nastavíš za běhu videa hlasitost dialogu, hudby a efektů a hodnoty odejdou v revizi.
+- **Otázky od agenta:** zeptá se přímo v Pultu a tam mu odpovíš. Jeho poznámky mají nadpisy, odrážky a tučné písmo a varianty můžou mít názvy.
+- **⌘C** zkopíruje soubor a vložíš ho do Zpráv nebo Mailu. Pravé tlačítko na videu nebo obrázku: Ukázat ve Finderu.
+
 ## Tým
 
 Nastavení › Tým › **Sdílet v síti**: kolegové ve stejné síti otevřou odkaz s kódem a kreslí a komentují s tebou v reálném čase. Každý má svoje jméno a barvu, vidíte se navzájem (avatary nahoře, klik = skok tam, kde je kolega). Tlačítko **Spolu** sdílí přehrávání: kdo pustí nebo posune, tomu se ostatní přidají. Ideální na porady nad jedním videem.
@@ -52,7 +59,7 @@ Nastavení › Tým › **Sdílet v síti**: kolegové ve stejné síti otevřou
 
 ## Pro Clauda
 
-Agent (Claude Code, Codex) ovládá Pult příkazem `pult` (`add`, `status`, `reviews`, `archive`, `url`, `doctor`, `settings`). Revize leží v knihovně ve složce `revize/` jako `revize.md` a obrázky přesných snímků s kresbou.
+Agent (Claude Code, Codex) ovládá Pult příkazem `pult` (`add`, `ask`, `name`, `stems`, `status`, `reviews`, `archive`, `url`, `doctor`, `settings`). Revize leží v knihovně ve složce `revize/` jako `revize.md` a obrázky přesných snímků s kresbou.
 
 ## Když něco nefunguje
 

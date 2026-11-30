@@ -65,6 +65,8 @@
     <symbol id="i-film" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M7.5 4.5v15M16.5 4.5v15M3.5 9h4M3.5 15h4M16.5 9h4M16.5 15h4"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.4 5.6 2-5.6 2L12 18.5l-1.9-5.6-5.6-2 5.6-2z" fill="currentColor" stroke="none"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3.5v11"/><path d="M8 7.5l4-4 4 4"/><path d="M8.5 10.5H7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1.5"/></symbol>
+    <symbol id="i-mix" viewBox="0 0 24 24"><path d="M6 4v16M12 4v16M18 4v16"/><rect x="3.8" y="13" width="4.4" height="3" rx="1" fill="currentColor" stroke="none"/><rect x="9.8" y="7" width="4.4" height="3" rx="1" fill="currentColor" stroke="none"/><rect x="15.8" y="11" width="4.4" height="3" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-curve" viewBox="0 0 24 24"><path d="M3.5 19.5C9 19.5 8 4.5 13.5 4.5c3 0 4 3 7 3"/><circle cx="3.5" cy="19.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="20.5" cy="7.5" r="1.4" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3.5 13.5l2.7-7.3a2 2 0 0 1 1.9-1.2h7.8a2 2 0 0 1 1.9 1.2l2.7 7.3V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M3.5 13.5h5l1.5 2.5h4l1.5-2.5h5"/></symbol>
   </defs>
 </svg>
@@ -100,7 +102,6 @@
   <main class="center">
     <div class="itembar">
       <div class="item-id" id="itemId"><b id="itemNo"></b><span id="itemName"></span><span id="itemMeta" class="dim"></span></div>
-      <button id="fileBtn" class="chip file-chip" draggable="true" hidden><svg class="i"><use href="#i-share"/></svg><span>Sdílet</span></button>
       <button id="aiChip" class="chip ai-chip" hidden title="Soubor má v metadatech stopy AI. Instagram a YouTube ho podle nich můžou označit jako vytvořený pomocí AI."><svg class="i"><use href="#i-spark"/></svg><span>AI metadata</span></button>
       <div class="grow"></div>
       <div class="verdict" id="verdict">
@@ -180,11 +181,31 @@
       <button id="loopBtn" class="tbtn" title="Smyčka (Shift+L)"><svg class="i"><use href="#i-loop"/></svg></button>
       <button id="stopNotesBtn" class="tbtn" title="Zastavit na připomínkách"><svg class="i"><use href="#i-stopnotes"/></svg></button>
       <div class="vol"><button id="muteBtn" class="tbtn" title="Ztlumit (M)"><svg class="i"><use href="#i-vol"/></svg></button><input id="volume" type="range" min="0" max="1" step="0.02" value="1" aria-label="Hlasitost"></div>
+      <button id="curvesBtn" class="tbtn mix-btn" hidden title="Křivky: speed rampa a zoom jako v After Effects"><svg class="i"><use href="#i-curve"/></svg></button>
+      <button id="mixBtn" class="tbtn mix-btn" hidden title="Mix stemů: hlasitost dialogu, efektů a hudby"><svg class="i"><use href="#i-mix"/></svg></button>
       <button id="zonesBtn" class="tbtn" title="Bezpečné zóny pro Reels, TikTok a Shorts (G)"><svg class="i"><use href="#i-zones"/></svg></button>
       <button id="kinoBtn" class="tbtn" title="Celá obrazovka, jen obraz (F)"><svg class="i"><use href="#i-expand"/></svg></button>
     </div>
 
+    <section id="curves" class="curves" hidden>
+      <div id="curvesBar" class="curves-bar">
+        <div class="seg" title="R / Z"><button data-tab="speed" class="on">Rychlost</button><button data-tab="zoom">Zoom</button></div>
+        <div class="seg" id="curvesView" title="Tab"><button data-view="speed" class="on">Graf rychlosti</button><button data-view="value">Graf hodnot</button></div>
+        <button class="btn sm" id="curvesPlay" title="Mezerník">Přehrát pohyb</button>
+        <button class="btn sm" id="curvesGalBtn" title="G (1 až 9 rovnou použije tvar)">Galerie tvarů</button>
+        <button class="btn sm" data-a="ease" title="F9 nebo E">Easy Ease</button>
+        <button class="btn sm" data-a="del" title="Delete">Smazat klíč</button>
+        <button class="btn sm" data-a="reset">Vynulovat</button>
+        <div class="grow"></div>
+        <button class="ib" data-a="close" title="Zavřít (Esc, Shift+F3)"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <canvas id="curvesDot" title="Bílá tečka jede podle křivky, šedá rovnoměrně. Vlevo rámeček zoomu."></canvas>
+      <canvas id="curvesCv"></canvas>
+      <div id="curvesInfo" class="curves-info"></div>
+    </section>
+    <div id="curvesGallery" class="curves-gallery" hidden></div>
     <nav id="strip" class="strip"></nav>
+    <div id="mixPanel" class="mix-panel" hidden></div>
   </main>
 
   <aside id="notes" class="notes">

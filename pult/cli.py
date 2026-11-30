@@ -119,12 +119,16 @@ def cmd_add(a):
     files = library.collect(a.files)
     if not files:
         sys.exit("No supported files (images: jpg png webp gif avif heic tif, videos: mp4 mov webm mkv …).")
-    body = {"title": a.title, "files": files, "batch": a.to, "origin": origin(), "notes": note_args(a)}
+    names, names_seq = name_args(a)
+    stems, stems_seq = stem_args(a.stem)
+    body = {"title": a.title, "files": files, "batch": a.to, "origin": origin(), "notes": note_args(a), "names": names, "names_seq": names_seq,
+            "stems": stems, "stems_seq": stems_seq}
     if a.copy:
         body["copy"] = True
     if server_up() or start_server():
         files = stage_unreadable(files)
         body["files"] = files
+        body["stems"], body["stems_seq"] = stage_stems(stems, stems_seq)
         r = api("POST", "/api/add", body, timeout=120)
         bid = r["batch"]
         if a.wait:
@@ -136,11 +140,21 @@ def cmd_add(a):
                 time.sleep(1)
     else:  # server nejde spustit: připravit přímo tady
         bid = a.to or library.create_batch(a.title or os.path.splitext(os.path.basename(files[0]))[0], origin())
-        library.add_items(bid, files, copy=a.copy)
+        added = library.add_items(bid, files, copy=a.copy)
         if body["notes"]:
             library.set_agent_notes(bid, body["notes"])
+        nm = library.names_for(added, names, names_seq)
+        if nm:
+            library.set_item_names(bid, nm)
+        st = library.stems_for(added, stems, stems_seq)
+        if st:
+            library.add_stems(bid, st)
         while not library.jobs.empty():
-            library.prepare(*library.jobs.get(), emit=lambda m: None)
+            library.run_job(library.jobs.get(), emit=lambda m: None)
+    for x in a.ask or []:
+        n, sep, text = x.partition(":")
+        num = int(n.strip().lstrip("#")) if sep and n.strip().lstrip("#").isdigit() else 0
+        ask_one(bid, text.strip() if num else x.strip(), num, [])
     replaced, kept = [], []
     for old in a.replaces or []:
         if old == bid:
@@ -242,9 +256,113 @@ def note_args(a):
     return notes
 
 
+def name_args(a):
+    """--name "2: Rychlý zoom" → položka #02; --name "Rychlý zoom" bez čísla → další soubor v pořadí."""
+    numbered, seq = {}, []
+    for x in getattr(a, "name", None) or []:
+        n, sep, text = x.partition(":")
+        if sep and n.strip().lstrip("#").isdigit():
+            numbered[str(int(n.strip().lstrip("#")))] = text.strip()
+        else:
+            seq.append(x.strip())
+    return numbered, seq
+
+
+def stem_args(vals):
+    """--stem "dialog=a.wav" k prvnímu přidanému videu, --stem "2:hudba=b.wav" k položce #02."""
+    numbered, seq = {}, []
+    for x in vals or []:
+        n, sep, rest = x.partition(":")
+        if sep and n.strip().lstrip("#").isdigit() and "=" in rest:
+            key, x = str(int(n.strip().lstrip("#"))), rest
+        else:
+            key = None
+        name, eq, path = x.partition("=")
+        if not eq or not name.strip():
+            sys.exit("--stem expects \"NAME=FILE\" or \"N:NAME=FILE\", e.g. --stem \"dialog=dialog.wav\"")
+        path = os.path.abspath(os.path.expanduser(path.strip())) if path.strip() else ""
+        if path and not os.path.isfile(path):
+            sys.exit("Stem not found: %s" % path)
+        if key:
+            numbered.setdefault(key, {})[name.strip()] = path
+        else:
+            seq.append({name.strip(): path})
+    return numbered, seq
+
+
+def stage_stems(numbered, seq):
+    """Stemy, které server nepřečte (externí disk), zkopírovat do knihovny jako u videí."""
+    paths = [p for d in list(numbered.values()) + seq for p in d.values() if p]
+    if not paths:
+        return numbered, seq
+    staged = dict(zip(paths, stage_unreadable(paths)))
+    fix = lambda d: {k: staged.get(v, v) for k, v in d.items()}
+    return {k: fix(v) for k, v in numbered.items()}, [fix(d) for d in seq]
+
+
+def cmd_stems(a):
+    """Stemy k videu v existující dávce: pult stems ID -i 1 dialog=a.wav hudba=b.wav (prázdná cesta stem smaže)."""
+    numbered, seq = stem_args(a.stems)
+    stems = {}
+    for d in list(numbered.values()) + seq:
+        stems.update(d)
+    if server_up():
+        numbered, seq = stage_stems({"x": stems}, [])
+        r = api("POST", "/api/batch/%s/stems" % a.batch, {"n": a.item, "stems": numbered["x"]})["stems"]
+    else:
+        r = {str(k): v for k, v in library.add_stems(a.batch, {str(a.item): stems}).items()}
+    print(json.dumps({"batch": a.batch, "stems": r}, ensure_ascii=False, indent=1))
+
+
+def ask_one(bid, text, n=0, choices=None):
+    if server_up():
+        return api("POST", "/api/batch/%s/ask" % urllib.parse.quote(bid), {"text": text, "n": n, "choices": choices or []})["question"]
+    return library.add_question(bid, text, n, choices)
+
+
+def answers_of(bid):
+    b = library.load_json(os.path.join(library.batch_dir(bid), "batch.json"), {})
+    return {q["id"]: q for q in b.get("questions") or []}
+
+
+def answer_text(qs):
+    out = []
+    for q in qs:
+        a = q.get("answer") or {}
+        out.append("Q%s: %s\nA (%s): %s" % ((" (#%02d)" % q["n"]) if q.get("n") else "", q["text"], a.get("by") or "user", a.get("text")))
+    return "\n\n".join(out)
+
+
+def cmd_ask(a):
+    """Otázka od Clauda do Pultu; uživatel odpoví přímo tam. --wait počká na odpověď (pusť na pozadí)."""
+    if a.text == "-":
+        a.text = sys.stdin.read()
+    q = ask_one(a.batch, a.text, a.item or 0, a.choice)
+    if not a.wait:
+        print(json.dumps({"batch": a.batch, "question": q, "next": "The user answers in Pult. `pult wait %s` (running in the background) "
+                          "ends with the answer, or run `pult ask ... --wait` next time." % a.batch}, ensure_ascii=False, indent=1))
+        return
+    while True:
+        cur = answers_of(a.batch).get(q["id"])
+        if cur and cur.get("answer"):
+            print("Answer from the user in Pult:\n\n" + answer_text([cur]))
+            return
+        time.sleep(2)
+
+
+def cmd_name(a):
+    """Název varianty u existující dávky; prázdný text ho smaže."""
+    names = {str(a.item): a.text}
+    if server_up():
+        r = api("POST", "/api/batch/%s/item-names" % a.batch, {"names": names})["names"]
+    else:
+        r = library.set_item_names(a.batch, names)
+    print(json.dumps({"batch": a.batch, "names": r}, ensure_ascii=False, indent=1))
+
+
 def cmd_note(a):
     """Poznámka od Clauda k existující dávce (bez -i k celé dávce); prázdný text ji smaže."""
-    notes = {str(a.item or 0): a.text}
+    notes = {str(a.item or 0): sys.stdin.read() if a.text == "-" else a.text}
     if server_up():
         r = api("POST", "/api/batch/%s/agent-notes" % a.batch, {"notes": notes})["notes"]
     else:
@@ -349,6 +467,7 @@ def cmd_wait(a):
     if not os.path.isdir(d):
         sys.exit("Batch %s does not exist." % bid)
     seen = {r["name"] for r in library.reviews(include_archived=True) if r.get("batch") == bid}
+    answered = {k: (q.get("answer") or {}).get("at") for k, q in answers_of(bid).items()}
     mark = os.path.join(d, library.WAITING)
     t0 = time.time()
     last = 0
@@ -367,6 +486,14 @@ def cmd_wait(a):
                 print(review_text(bid, r))
                 return
             b = library.load_json(os.path.join(d, "batch.json"), {})
+            fresh = [q for q in b.get("questions") or [] if q.get("answer") and q["answer"].get("at") != answered.get(q["id"])]
+            if fresh:
+                time.sleep(4)  # víc odpovědí najednou: chvíli počkat, ať přijdou spolu
+                b = library.load_json(os.path.join(d, "batch.json"), {})
+                fresh = [q for q in b.get("questions") or [] if q.get("answer") and q["answer"].get("at") != answered.get(q["id"])]
+                print("The user answered your question%s in Pult:\n\n%s\n\nAct on it. The review itself has not been sent yet: run "
+                      "`pult wait %s` again in the background to get it." % ("s" if len(fresh) > 1 else "", answer_text(fresh), bid))
+                return
             if b.get("status") == "dismissed":
                 print("Batch %s was removed from Pult, no review will come." % bid)
                 sys.exit(2)
@@ -773,6 +900,9 @@ def main():
     pa.add_argument("--copy", action="store_true", help="copy the originals into the library")
     pa.add_argument("-m", "--message", help="short key note for the whole batch (the user sees it in Pult)")
     pa.add_argument("--item-note", action="append", metavar="N: TEXT", help="note for item #N (repeatable)")
+    pa.add_argument("--name", action="append", metavar="[N:] NAME", help="short name of a variant, shown in Pult instead of the file name; \"2: Fast zoom\" for item #2, without a number for the next file in order (repeatable)")
+    pa.add_argument("--stem", action="append", metavar="[N:]NAME=FILE", help="audio stem of a video (dialog, music, sfx…) so the reviewer can mix their volumes; without a number it goes to the first video added (repeatable)")
+    pa.add_argument("--ask", action="append", metavar="[N:] QUESTION", help="a question for the user, answered right in Pult (repeatable)")
     pa.add_argument("--replaces", action="append", metavar="BATCH", help="this is a new version of BATCH: remove the old batch if nobody reviewed it (repeatable)")
     pa.add_argument("--wait", action="store_true", help="wait until previews are ready")
     pa.add_argument("--wait-max", type=int, default=900)
@@ -782,6 +912,23 @@ def main():
     pn.add_argument("text")
     pn.add_argument("-i", "--item", type=int, help="item number (#N)")
     pn.set_defaults(fn=cmd_note)
+    pnm = sub.add_parser("name", help="name of a variant (item #N) in a batch; empty text deletes it")
+    pnm.add_argument("batch")
+    pnm.add_argument("text")
+    pnm.add_argument("-i", "--item", type=int, required=True, help="item number (#N)")
+    pnm.set_defaults(fn=cmd_name)
+    pq = sub.add_parser("ask", help="ask the user a question in Pult; they answer there (pult wait ends with the answer)")
+    pq.add_argument("batch")
+    pq.add_argument("text")
+    pq.add_argument("-i", "--item", type=int, help="item number (#N)")
+    pq.add_argument("-c", "--choice", action="append", metavar="OPTION", help="answer option shown as a button (repeatable)")
+    pq.add_argument("--wait", action="store_true", help="wait for the answer and print it (run in the background)")
+    pq.set_defaults(fn=cmd_ask)
+    pse = sub.add_parser("stems", help="audio stems of a video (item #N) for the volume mixer; NAME= without a file deletes it")
+    pse.add_argument("batch")
+    pse.add_argument("stems", nargs="+", metavar="NAME=FILE")
+    pse.add_argument("-i", "--item", type=int, default=1, help="item number (#N), default 1")
+    pse.set_defaults(fn=cmd_stems)
     pu = sub.add_parser("update", help="update Pult to the newest version (keeps the library and settings)")
     pu.add_argument("--from", dest="source", metavar="FOLDER", help="the git clone Pult was installed from, if it cannot be found")
     pu.set_defaults(fn=cmd_update)

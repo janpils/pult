@@ -130,7 +130,7 @@ function safePlay() {
   const p = vid.play();
   if (p && p.catch) p.catch((e) => {
     if (e && e.name === "NotAllowedError" && !vid.muted) {
-      vid.muted = true; updateVolume();
+      uMuted = true; updateVolume();
       vid.play().catch(() => {});
       toast("Prohlížeč pustil video bez zvuku. Zvuk zapneš tlačítkem reproduktoru nebo klávesou M.");
     }
@@ -233,17 +233,19 @@ export function setStopAtNotes(v) { S.stopAtNotes = v; store.set("stopAtNotes", 
 $("#loopBtn").onclick = () => { setLoop(!S.loop); toast(S.loop ? "Smyčka zapnutá" : "Smyčka vypnutá", { ms: 1200 }); };
 $("#stopNotesBtn").onclick = () => { setStopAtNotes(!S.stopAtNotes); toast(S.stopAtNotes ? "Přehrávání se zastaví na každé připomínce" : "Přehrávání se na připomínkách nezastavuje", { ms: 1600 }); };
 
-// hlasitost
-vid.volume = store.get("volume", 1);
-vid.muted = store.get("muted", false);
+// hlasitost (uživatelova; když hrají stemy z mixeru, video samo mlčí a hlasitost platí pro stemy)
+let uVol = store.get("volume", 1), uMuted = store.get("muted", false);
+export const userVolume = () => (uMuted ? 0 : uVol);
 export function updateVolume() {
-  $("#muteBtn").innerHTML = icon(vid.muted || vid.volume === 0 ? "mute" : "vol");
-  $("#volume").value = vid.muted ? 0 : vid.volume;
-  store.set("volume", vid.volume); store.set("muted", vid.muted);
+  vid.volume = uVol; vid.muted = uMuted || !!S.stemsOn;
+  $("#muteBtn").innerHTML = icon(uMuted || uVol === 0 ? "mute" : "vol");
+  $("#volume").value = uMuted ? 0 : uVol;
+  store.set("volume", uVol); store.set("muted", uMuted);
+  emit("volume");
 }
-export function toggleMute() { vid.muted = !vid.muted; if (!vid.muted && vid.volume === 0) vid.volume = 1; updateVolume(); }
+export function toggleMute() { uMuted = !uMuted; if (!uMuted && uVol === 0) uVol = 1; updateVolume(); }
 $("#muteBtn").onclick = toggleMute;
-$("#volume").oninput = (e) => { vid.volume = +e.target.value; vid.muted = vid.volume === 0; updateVolume(); };
+$("#volume").oninput = (e) => { uVol = +e.target.value; uMuted = uVol === 0; updateVolume(); };
 
 // ---------- čas a časová osa ----------
 export function updateTime() {
@@ -356,7 +358,7 @@ function onVideoFrame(now, meta) {
   if (f !== S.shownFrame) {
     const prev = S.shownFrame;
     S.shownFrame = f;
-    if (S.stopAtNotes && !vid.paused && prev >= 0 && f > prev) {
+    if (S.stopAtNotes && !S.curvesPlay && !vid.paused && prev >= 0 && f > prev) {
       const hit = markFrames.find((x) => x > prev && x <= f);
       if (hit != null) { vid.pause(); seekFrame(hit, false); publish({ playing: false }); emit("frame"); updateTime(); return; }
     }
