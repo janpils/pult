@@ -170,7 +170,15 @@ def cmd_add(a):
            "items": [{"n": it["n"], "kind": it["kind"], "name": it["name"], "state": it.get("state"),
                       "error": it.get("error")} for it in b["items"]],
            "next": "Run `pult wait %s` in the background (Claude Code: Bash with run_in_background): when the user sends "
-                   "the review in Pult, the command exits and prints it, so it lands straight in this chat." % bid}
+                   "a review with feedback, the command exits and prints it, so it lands straight in this chat. If they only "
+                   "approve or delete the batch, it stays silent on purpose (nothing wakes the chat)." % bid}
+    nostems = [it["n"] for it in b["items"] if it["kind"] == "video" and not it.get("stems") and it.get("audio") is not False]
+    if nostems:  # připomínka i pro dlouho běžící chaty, které si skill načetly dřív, než se stemy staly výchozí
+        res["stems_hint"] = ("Videos %s were sent without audio stems. If you mixed their sound from several tracks (voice, music, "
+                             "effects), send the stems too, it is the default: `pult stems %s -i N dialog=FILE music=FILE sfx=FILE`. "
+                             "The reviewer then sets the volumes in Pult (Stem mix) and the dB changes come back in the review. "
+                             "Skip it only for a single audio source or a finished mix without separate tracks."
+                             % (", ".join("#%d" % n for n in nostems), bid))
     if replaced:
         res["replaced"] = replaced
     if kept:

@@ -31,6 +31,7 @@ final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
     var notified = Set<String>()
     var notifyEnabled = true
     var askedPermission = false
+    var unseen = 0  // nové dávky, na které ses ještě nepodíval: číslo na ikoně v Docku zůstane, dokud okno neotevřeš
     var activity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -101,6 +102,8 @@ final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
             guard let id = b["id"] as? String, !notified.contains(id) else { continue }
             notified.insert(id)
             if NSApp.isActive && window.isVisible && window.isKeyWindow { continue }  // už se na Pult díváš
+            unseen += 1
+            NSApp.dockTile.badgeLabel = String(unseen)
             post(title: (b["title"] as? String) ?? "Pult", body: (b["body"] as? String) ?? "", batch: id)
         }
     }
@@ -111,9 +114,16 @@ final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
             guard st.authorizationStatus == .authorized || st.authorizationStatus == .provisional else { return }
             let n = UNMutableNotificationContent()
             n.title = title; n.body = body; n.sound = .default
+            n.interruptionLevel = .active
             n.userInfo = ["batch": batch]
             c.add(UNNotificationRequest(identifier: batch, content: n, trigger: nil)) { _ in }
         }
+    }
+
+    func windowDidBecomeKey(_ n: Notification) {
+        unseen = 0
+        NSApp.dockTile.badgeLabel = nil
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()  // co jsi viděl, v centru oznámení nezůstává
     }
 
     // klik na oznámení: okno dopředu a rovnou ta dávka
