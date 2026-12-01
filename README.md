@@ -41,6 +41,7 @@ Update Pult: https://github.com/janpils/pult (follow "Updating" in INSTALL.md)
 - **Speed ramps and zooms:** draw curves over a render like in After Effects (handles, Easy Ease, a gallery with your own favourites, a looping dot that previews the motion). The agent gets the keyframes and a frame-by-frame table and renders it again (Shift+F3, panel in Czech for now).
 - **Stem mix:** when the agent sends audio stems, set the volume of dialogue, music and effects while the video plays; the values come back in the review.
 - **Questions from the agent:** the agent asks right in Pult and you answer there; its notes show with headings, bullets and bold text. Variants can have names.
+- **Notifications** (Mac app): a macOS notification when your agent sends a new batch, a click opens it (Settings › App to turn off).
 - Copy files with ⌘C and paste them into Messages or Mail; right-click a video or image to show it in Finder.
 - **AI metadata check:** Pult warns when a file carries C2PA / IPTC "AI generated" markers (Instagram and YouTube use them to label posts as AI) and makes a clean copy without them.
 - **Team:** share on your network with an access code; everyone draws and comments live under their own name.

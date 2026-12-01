@@ -459,6 +459,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(status())
             if path == "/api/curve-shapes":
                 return self.send_json({"shapes": library.load_curve_shapes()})
+            if path == "/api/notify-feed":  # nativní aplikace se ptá na nové dávky od agentů (oznámení)
+                return self.send_json(notify_feed(self.query().get("since") or "") if self.local() else {"enabled": False})
             if path == "/api/settings":
                 return self.send_json(settings_view(self.local()))
             if path == "/api/audio-output":
@@ -893,6 +895,24 @@ def save_settings(body):
     return settings_view(True)
 
 
+def notify_feed(since):
+    """Pro nativní aplikaci: je oznamování zapnuté, čas serveru a nové dávky od agentů od času `since`."""
+    cfg = config.load()
+    out = {"enabled": cfg.get("notify_new", True) is not False, "now": library.now_iso(), "batches": []}
+    if not since or not out["enabled"]:
+        return out
+    en = cfg.get("lang") == "en"
+    for b in library.new_agent_batches(since):
+        n = b["count"]
+        if en:
+            cnt = "%d item%s" % (n, "" if n == 1 else "s")
+        else:
+            cnt = "%d %s" % (n, "položka" if n == 1 else "položky" if 2 <= n <= 4 else "položek")
+        out["batches"].append({"id": b["id"], "title": "New batch in Pult" if en else "Nová dávka na Pultu",
+                               "body": "%s · %s" % (b["title"], cnt) if n else b["title"]})
+    return out
+
+
 def add_files(body):
     """pult add z příkazové řádky: soubory zůstanou na místě (nebo se zkopírují), náhledy připraví server."""
     files = library.collect(body.get("files") or [])
@@ -912,6 +932,8 @@ def add_files(body):
     stems = library.stems_for(items, body.get("stems"), body.get("stems_seq"))
     if stems:
         library.add_stems(bid, stems)
+    if not body.get("batch"):
+        library.mark_agent_added(bid)  # nová dávka od agenta: nativní aplikace pošle oznámení
     broadcast({"type": "batches", "batch": bid, "new": True})
     return {"batch": bid, "items": items, "folder": library.batch_dir(bid)}
 

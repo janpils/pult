@@ -196,7 +196,7 @@ const PANES = {
     $$("[data-copy]", sec).forEach((b) => (b.onclick = () => copyText(b.dataset.copy)));
   },
   app(sec) {
-    const v = S.settings, br = browserName();
+    const v = S.settings, s = v.settings || {}, br = browserName();
     let how;
     if (v.native_app && !/PultApp\//.test(navigator.userAgent)) how = `<p>Na tomhle Macu je Pult nainstalovaný jako aplikace. Otevři ho z Docku, verzi z prohlížeče nepotřebuješ.</p>`;
     else if (standalone()) how = `<p class="ok-t">Pult už běží jako samostatná aplikace. 👍</p>`;
@@ -205,9 +205,11 @@ const PANES = {
     else if (br === "chrome" || br === "edge") how = `<p>V adresním řádku vpravo klikni na ikonu <b>Instalovat</b> (monitor se šipkou), nebo v menu ⋮ › <b>Uložit a sdílet › Instalovat Pult</b>.</p>`;
     else how = `<p>Otevři Pult v Chrome, Edge nebo Safari a nainstaluj ho jako aplikaci.</p>`;
     sec.innerHTML = `<h4>Aplikace</h4>${how}
+      ${v.local && v.native_app ? toggle("stNotify", "Oznámení o nové dávce", "Když agent pošle na Pult novou dávku, ukáže se oznámení a klik ji otevře. Okno Pultu po zavření zůstane v Docku, ať oznámení chodí (ukončíš ho ⌘Q). Poprvé se macOS zeptá na povolení, najdeš ho i v Nastavení systému › Oznámení › Pult.", s.notify_new !== false) : ""}
       ${v.local ? `<div class="field" style="margin-top:16px"><span>Pult na iPadu nebo telefonu</span><small>Zapni v záložce Tým sdílení v síti a na iPadu otevři odkaz pro kolegy. Kreslit jde Apple Pencilem i prstem.</small></div>` : ""}
       <div class="field"><span>Klávesové zkratky</span><button class="btn sm" id="stKeys" style="justify-self:start">${icon("keys")}Zobrazit (?)</button></div>`;
     if ($("#stInstall", sec)) $("#stInstall", sec).onclick = async () => { installPrompt.prompt(); const r = await installPrompt.userChoice.catch(() => null); installPrompt = null; if (r && r.outcome === "accepted") toast("Pult je nainstalovaný"); PANES.app(sec); };
+    if ($("#stNotify", sec)) $("#stNotify", sec).onchange = (e) => save({ notify_new: e.target.checked });
     $("#stKeys", sec).onclick = () => openHelp();
   },
   about(sec) {

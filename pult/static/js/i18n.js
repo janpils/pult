@@ -39,7 +39,10 @@ const EN = {
   // položky a přehrávání
   "Schválit": "Approve", "Zamítnout": "Reject", "Schválit (S)": "Approve (S)", "Schválit a odeslat (S). Bez připomínek se agent nebudí.": "Approve and send (S). Without notes the agent is not woken.",
   "Schváleno a odesláno. Claude o tom nedostane zprávu.": "Approved and sent. Claude gets no message about it.", "Už schváleno a odesláno.": "Already approved and sent.",
-  "Schválit a odeslat (bez připomínek agenta nebudí)": "Approve and send (the agent is not woken without notes)", "Líbí se": "Like", "Nelíbí se": "Dislike",
+  "Schválit a odeslat (bez připomínek agenta nebudí)": "Approve and send (the agent is not woken without notes)",
+  "Oznámení o nové dávce": "New batch notifications",
+  "Když agent pošle na Pult novou dávku, ukáže se oznámení a klik ji otevře. Okno Pultu po zavření zůstane v Docku, ať oznámení chodí (ukončíš ho ⌘Q). Poprvé se macOS zeptá na povolení, najdeš ho i v Nastavení systému › Oznámení › Pult.":
+  "When an agent sends a new batch to Pult, a notification appears and a click opens it. The Pult window stays in the Dock after closing so notifications keep coming (⌘Q quits it). macOS asks for permission the first time, you can also find it in System Settings › Notifications › Pult.", "Líbí se": "Like", "Nelíbí se": "Dislike",
   "Schválit / zamítnout položku": "Approve / reject item", "schváleno": "approved", "zamítnuto": "rejected",
   "Sdílet nebo stáhnout": "Share or download", "Přetáhni do Zpráv, Mailu nebo Finderu": "Drag into Messages, Mail or Finder",
   "Kopírovat soubor (pak ⌘V ve Zprávách)": "Copy file (then ⌘V in Messages)", "Ukázat ve Finderu": "Show in Finder",

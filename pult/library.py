@@ -872,6 +872,30 @@ def answer_question(bid, qid, text, by=""):
         return b.get("questions") or []
 
 
+def mark_agent_added(bid):
+    """Dávku vytvořil agent (pult add). Podle toho nativní aplikace pošle oznámení o nové dávce."""
+    d = batch_dir(bid)
+    with lock:
+        b = load_json(os.path.join(d, "batch.json"), {})
+        b["agent_added"] = now_iso()
+        save_json(os.path.join(d, "batch.json"), b)
+
+
+def new_agent_batches(since):
+    """Nové dávky od agenta od času `since` (ISO), nejstarší první: {"id", "title", "count"}."""
+    out = []
+    if not since or not os.path.isdir(davky()):
+        return out
+    for name in sorted(os.listdir(davky())):
+        if name[:10] < since[:10]:
+            continue  # název dávky začíná datem vzniku, starší složky se ani neotvírají
+        b = load_json(os.path.join(davky(), name, "batch.json"), None)
+        if b and b.get("id") == name and b.get("status") == "open" and (b.get("agent_added") or "") >= since:
+            out.append({"id": name, "title": b.get("title") or name, "count": len(b.get("items") or []), "at": b["agent_added"]})
+    out.sort(key=lambda x: x["at"])
+    return out
+
+
 def set_item_names(bid, names):
     """Názvy variant od Clauda (pult add --name, pult name): {"2": "Rychlý zoom"}. Prázdný název ho smaže."""
     d = batch_dir(bid)

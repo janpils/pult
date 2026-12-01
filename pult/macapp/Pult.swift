@@ -3,6 +3,7 @@
 // Sestavuje ho install.py (swiftc z Command Line Tools), adresa a cesty jsou v Info.plist.
 import Cocoa
 import WebKit
+import UserNotifications
 
 let info = Bundle.main.infoDictionary ?? [:]
 let pultURL = URL(string: (info["PultURL"] as? String) ?? "http://localhost:7858/")!
@@ -20,11 +21,17 @@ func isLocal(_ url: URL?) -> Bool {
     return u.host == pultURL.host && (u.port ?? 80) == (pultURL.port ?? 80)
 }
 
-final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var retries = 0
     var downloads: [ObjectIdentifier: URL] = [:]
+    // Oznámení o nových dávkách od agentů: aplikace se každých pár vteřin ptá serveru (nezávisle na oknu)
+    var feedSince = ""
+    var notified = Set<String>()
+    var notifyEnabled = true
+    var askedPermission = false
+    var activity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
@@ -52,14 +59,82 @@ final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("PultMain")
+        window.isReleasedWhenClosed = false  // zavřené okno jde zase otevřít z Docku (oznámení běží dál)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         load()
+        startNotifications()
+    }
+
+    // ---------- oznámení o nové dávce ----------
+    func startNotifications() {
+        UNUserNotificationCenter.current().delegate = self
+        // bez tohohle systém při skrytém okně zpomalí časovače (App Nap) a oznámení by chodila se zpožděním
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "Pult: oznámení o nových dávkách")
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.pollFeed() }
+        pollFeed()
+    }
+
+    func pollFeed() {
+        guard var comp = URLComponents(url: pultURL.appendingPathComponent("api/notify-feed"), resolvingAgainstBaseURL: false) else { return }
+        comp.queryItems = [URLQueryItem(name: "since", value: feedSince)]
+        guard let url = comp.url else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 4
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            guard let data = data, let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+            DispatchQueue.main.async { self.handleFeed(j) }
+        }.resume()
+    }
+
+    func handleFeed(_ j: [String: Any]) {
+        notifyEnabled = (j["enabled"] as? Bool) ?? true
+        let batches = (j["batches"] as? [[String: Any]]) ?? []
+        if let now = j["now"] as? String { feedSince = now }
+        guard notifyEnabled else { return }
+        if !askedPermission {  // povolení se systém zeptá hned po spuštění, ne uprostřed práce při první dávce
+            askedPermission = true
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+        for b in batches {
+            guard let id = b["id"] as? String, !notified.contains(id) else { continue }
+            notified.insert(id)
+            if NSApp.isActive && window.isVisible && window.isKeyWindow { continue }  // už se na Pult díváš
+            post(title: (b["title"] as? String) ?? "Pult", body: (b["body"] as? String) ?? "", batch: id)
+        }
+    }
+
+    func post(title: String, body: String, batch: String) {
+        let c = UNUserNotificationCenter.current()
+        c.getNotificationSettings { st in
+            guard st.authorizationStatus == .authorized || st.authorizationStatus == .provisional else { return }
+            let n = UNMutableNotificationContent()
+            n.title = title; n.body = body; n.sound = .default
+            n.userInfo = ["batch": batch]
+            c.add(UNNotificationRequest(identifier: batch, content: n, trigger: nil)) { _ in }
+        }
+    }
+
+    // klik na oznámení: okno dopředu a rovnou ta dávka
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let id = (r.notification.request.content.userInfo["batch"] as? String) ?? ""
+        DispatchQueue.main.async {
+            self.window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            let ok = id.range(of: "^[A-Za-z0-9_.-]+$", options: .regularExpression) != nil
+            if ok { self.web.evaluateJavaScript("location.hash = '#\(id)'", completionHandler: nil) }
+            done()
+        }
+    }
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .sound])
     }
 
     func load() { web.load(URLRequest(url: pultURL)) }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+    // Se zapnutými oznámeními aplikace po zavření okna zůstane v Docku (⌘Q ji ukončí), ať oznámení chodí dál.
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { !notifyEnabled }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {
         window?.makeKeyAndOrderFront(nil); return true
     }

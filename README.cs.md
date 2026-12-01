@@ -43,6 +43,7 @@ Aktualizuj Pult: https://github.com/janpils/pult (postupuj podle části „Upda
 - **Speed rampa a zoom** (Shift+F3): nad hotovým renderem nakreslíš křivky jako v After Effects (táhla, Easy Ease, galerie tvarů s vlastními oblíbenými). Pohyb ukazuje tečka ve smyčce. Agent dostane klíče i tabulku po snímcích a přerenderuje to.
 - **Mix stemů:** když agent pošle zvukové stopy, nastavíš za běhu videa hlasitost dialogu, hudby a efektů a hodnoty odejdou v revizi.
 - **Otázky od agenta:** zeptá se přímo v Pultu a tam mu odpovíš. Jeho poznámky mají nadpisy, odrážky a tučné písmo a varianty můžou mít názvy.
+- **Oznámení** (aplikace na Macu): když agent pošle novou dávku, ukáže se oznámení macOS a klik ji otevře (vypneš v Nastavení › Aplikace).
 - **⌘C** zkopíruje soubor a vložíš ho do Zpráv nebo Mailu. Pravé tlačítko na videu nebo obrázku: Ukázat ve Finderu.
 
 ## Tým
