@@ -1,6 +1,6 @@
 ---
 name: pult
-description: Pult is a local review desk for images and videos (draw right on the frames, comment on a frame, approve or reject, team review). Use it whenever you create or edit images or videos for the user to review, when the user says "send it to Pult", "put it on Pult", "show me on Pult" (Czech: „pošli to na Pult“, „dej to na pult“), when they say "check Pult", "check the reviews", "what did I draw" (Czech: „koukni na Pult“, „koukni na revize“), or ask about their notes. Also for updating Pult ("update Pult", Czech: „aktualizuj Pult“), questions about Pult settings, team sharing or problems with Pult.
+description: Pult is a local review desk for images and videos (draw right on the frames, comment on a frame, approve, team review). Use it whenever you create or edit images or videos for the user to review, when the user says "send it to Pult", "put it on Pult", "show me on Pult" (Czech: „pošli to na Pult“, „dej to na pult“), when they say "check Pult", "check the reviews", "what did I draw" (Czech: „koukni na Pult“, „koukni na revize“), or ask about their notes. Also for updating Pult ("update Pult", Czech: „aktualizuj Pult“), questions about Pult settings, team sharing or problems with Pult.
 ---
 
 # Pult
@@ -22,6 +22,7 @@ pult add -t "Short clear title" file1.png video.mp4 folder/
 ```
 
 - Images (jpg, png, webp, gif, avif, heic, tif…) and videos (mp4, mov, webm, mkv…). A folder = all supported files in it.
+- Videos whose sound you mixed go with their stems (`--stem`, see Audio stems below).
 - File order = item numbers #01, #02… Put them in the order the user should see them (variants v1, v2, v3…).
 - Originals stay where they are (`--copy` copies them into the library). Pult makes a light preview for smooth playback.
 - `--to BATCH_ID` adds files to an existing batch. `--wait` waits until previews are ready.
@@ -42,9 +43,9 @@ pult name BATCH_ID -i 2 "New name"     # rename later (empty text deletes it)
 - Names without a number go to the files in order. Two to five words: what makes this variant different, not the batch title again.
 - A single item needs no name.
 
-## Audio stems: the reviewer mixes the volumes (`--stem`, `pult stems`)
+## Audio stems: send them by default (`--stem`, `pult stems`)
 
-When a video has a mix the reviewer may want to adjust (dialogue vs. music vs. effects), send its stems too. Pult then shows a **Stem mix** button: the reviewer moves a slider per stem while the video plays, and the review comes back with the changes in dB, for example "hudba −4 dB, efekty +2 dB" (0 dB = as you sent it, for the whole item).
+**Whenever you mix a video's sound from two or more sources (voice, music, sound effects…), send the stems with it. This is the default, do not wait to be asked.** Pult then shows a **Stem mix** button: the reviewer moves a slider per stem while the video plays, and the review comes back with the changes in dB, for example "hudba −4 dB, efekty +2 dB" (0 dB = as you sent it, for the whole item).
 
 ```
 pult add -t "Reel v3" --stem "dialog=dialog.wav" --stem "music=music.wav" --stem "sfx=sfx.wav" reel.mp4
@@ -54,7 +55,10 @@ pult stems BATCH_ID -i 1 music=music_v2.wav                         # add or rep
 
 - Each stem is a full-length audio file (wav, mp3, m4a, flac…) that starts at 0:00 of the video and together with the others makes the mix in the video. Two to five stems, short names (dialog, music, sfx, voice).
 - Without a number the stems go to the first video in that `pult add`.
-- Apply the dB changes from the review to the stem levels and render again. Only worth it when the mix is in question; skip stems for silent or finished-sound videos.
+- Export the stems from the same project or script that renders the video, with the same levels, fades and ducking, so that together they sound like the video.
+- Skip them only when there is nothing to split: a silent video, a single audio source, or a finished mix you got as one file (do not separate it artificially unless asked).
+- When you send a new version of the video, send its stems again.
+- Apply the dB changes from the review to the stem levels and render again.
 
 ## Your note in Pult (`-m`, `--item-note`, `pult note`)
 
@@ -95,7 +99,9 @@ Right after `pult add`, run this **in the background** if your agent can (Claude
 pult wait BATCH_ID
 ```
 
-It runs until the user clicks **Send review** in Pult, then prints the whole review and exits, so the review lands in the chat that sent the batch: read it, look at the images and act on it (see below). Meanwhile Pult shows "waiting for your review". Once the review arrives, Pult shows "working" (in the top bar, at the batch and in the video). Post short updates there: `pult progress BATCH_ID "Rendering v6 with music B"` (one sentence per bigger step). Do not run `pult wait` in the foreground and do not loop `pult status`. If the batch gets deleted it exits with code 2.
+It runs until the user clicks **Send review** in Pult, then prints the whole review and exits, so the review lands in the chat that sent the batch: read it, look at the images and act on it (see below). Meanwhile Pult shows "waiting for your review". Once the review arrives, Pult shows "working" (in the top bar, at the batch and in the video). Post short updates there: `pult progress BATCH_ID "Rendering v6 with music B"` (one sentence per bigger step). Do not run `pult wait` in the foreground and do not loop `pult status`.
+
+**Silence is normal.** When the user approves with no notes (one click on Approve sends it at once) or removes the batch in Pult, nothing is delivered to you and `pult wait` does not exit: it just sleeps quietly (a command that exits wakes the chat, costs tokens and sends the user a notification). So do not treat a long wait as a problem, do not poll, and do not ask the user whether they saw the batch. If the batch comes back (Undo, Restore) the same wait delivers its review. It ends by itself when the chat ends. Only feedback (drawings, comments, a mix, curves, partial approvals of variants) or an answer to your question ends it.
 
 If the chat gets restarted (the Claude app restarts, the chat reloads) and `pult wait` dies with it, the Pult review guard (`pult guard`, a Claude Code hook the installer adds) still delivers the review: it wakes the chat with the review text. Handle it exactly like a `pult wait` result.
 
@@ -112,7 +118,7 @@ pult reviews --json  # new reviews only
 2. How to read it:
    - A drawing (line, arrow, circle, rectangle) marks the spot the note is about. The comment below says what to do with it.
    - Time `mm:ss:ff` = minutes:seconds:frame within the second; in brackets the seconds and frame index from 0 (for ffmpeg: `-ss` in seconds).
-   - ✅ approved / ❌ rejected is the verdict for the whole item (for variants: picked and dropped). An item without notes or verdict is fine.
+   - ✅ approved is the verdict for the whole item; with variants, the approved ones are the ones the user picked (a review that only approves everything is never delivered to you). An item without notes or verdict is fine. Older reviews may also contain ❌ rejected.
    - "beze změny od minulé revize" = unchanged since the last review: the note is older, not new.
    - Several authors = a team; names are on every note.
    - **Křivky od revizora** (speed rampa a zoom nakreslené nad tvým renderem): klíče jsou v AE pojmech (rychlost, vliv), přesný průběh je v `rampa_NN.csv` snímek po snímku (`src_time` = který okamžik tvého renderu dát do výstupního snímku, `zoom_pct` = zvětšení kolem středu). Přerenderuj podle toho, ať už v kódu, nebo v AE či Resolve.
@@ -129,7 +135,7 @@ The user should not have to delete leftovers by hand. Do it yourself, but only f
 - You send a new version of a batch nobody reviewed: `pult add -t "Banner v3" --replaces OLD_BATCH_ID files…`. The old one goes away and anyone looking at it lands on the new one.
 - Pult refuses a batch that has someone's drawings, comments, verdicts or a sent review. Leave those to the user, there is no way to force it.
 - Do not clean up in bulk and do not remove a batch just because it is old: the user may simply not have got to it yet.
-- Nothing is deleted: the batch moves to Deleted in the sidebar, the user gets an Undo, and `pult dismiss --undo BATCH_ID` puts it back. The running `pult wait` for that batch exits with code 2, that is expected.
+- Nothing is deleted: the batch moves to Deleted in the sidebar, the user gets an Undo, and `pult dismiss --undo BATCH_ID` puts it back. The running `pult wait` for that batch goes quiet (it does not exit and does not wake the chat).
 
 ## Other commands
 

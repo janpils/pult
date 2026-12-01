@@ -1143,15 +1143,32 @@ def copy_atts(d, folder, n, c):
     return out
 
 
+def silent_approval(b, nt, prev):
+    """Schválení bez zpětné vazby: od minulého odeslání nepřibyla žádná kresba, komentář, mix ani křivka a
+    verdikty jsou jen schválení (u víc položek buď žádné, nebo všechny). Takovou revizi agent nedostane,
+    takže ho nebudí a nepálí tokeny."""
+    news = list(nt["strokes"].values()) + list(nt["comments"].values()) + list(nt["mix"].values()) + list(nt["ramp"].values())
+    if any((x.get("at") or "") > prev for x in news):
+        return False
+    vs = {k: v.get("v") for k, v in nt["verdicts"].items()}
+    if any(v != "ok" for v in vs.values()):
+        return False
+    items = b.get("items", [])
+    return not vs or len(items) <= 1 or all(str(it["n"]) in vs for it in items)
+
+
 def submit(bid, overlays, by):
-    """Hotovo: složka revize/<čas>__<dávka> s revize.md (pro Clauda), revize.json a obrázky."""
+    """Hotovo: složka revize/<čas>__<dávka> s revize.md (pro Clauda), revize.json a obrázky.
+    Schválení bez zpětné vazby (silent) jde rovnou do archiv/tiche a agenta nebudí."""
     d = batch_dir(bid)
     with lock:
         b = load_json(os.path.join(d, "batch.json"), {})
         nt = load_notes(d)
         prev = (b.get("submissions") or [{}])[-1].get("at", "")
+        silent = silent_approval(b, nt, prev)
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        folder = os.path.join(revize(), "%s__%s" % (stamp, bid))
+        # tiché schválení leží v archiv/tiche/: starší `pult wait` ho tam nehledá, takže ani na starších chatech nic nespustí
+        folder = os.path.join(os.path.join(archiv(), "tiche") if silent else revize(), "%s__%s" % (stamp, bid))
         os.makedirs(folder, exist_ok=True)
         items = {it["n"]: it for it in b.get("items", [])}
         frames = {}
@@ -1195,7 +1212,7 @@ def submit(bid, overlays, by):
                          "changed": any((x.get("at") or "") > prev for x in g["strokes"] + g["comments"])})
         shutil.rmtree(tmpdir, ignore_errors=True)
         verdicts = {int(k): v for k, v in nt["verdicts"].items()}
-        rev = {"app": "Pult %s" % config.VERSION, "batch": bid, "title": b.get("title", bid), "submitted": now_iso(),
+        rev = {"app": "Pult %s" % config.VERSION, "silent": silent, "batch": bid, "title": b.get("title", bid), "submitted": now_iso(),
                "by": by, "previous_submission": prev or None, "folder": folder, "origin": b.get("origin"),
                "items": [{"n": it["n"], "kind": it["kind"], "name": it.get("name"), "source": it.get("source"),
                           "verdict": (verdicts.get(it["n"]) or {}).get("v"), "verdict_by": (verdicts.get(it["n"]) or {}).get("by"),
@@ -1214,10 +1231,12 @@ def submit(bid, overlays, by):
         save_json(os.path.join(folder, "revize.json"), rev)
         with open(os.path.join(folder, "revize.md"), "w", encoding="utf-8") as f:
             f.write(review_md(rev))
-        b.setdefault("submissions", []).append({"at": rev["submitted"], "by": by, "folder": os.path.basename(folder)})
+        if silent:
+            claim_review(folder)  # i kdyby ji někdo našel, jako doručenou
+        b.setdefault("submissions", []).append({"at": rev["submitted"], "by": by, "folder": os.path.basename(folder), "silent": silent})
         b["status"], b["status_at"] = "done", rev["submitted"]
         save_json(os.path.join(d, "batch.json"), b)
-    return {"folder": folder, "name": os.path.basename(folder), "notes": len(rows),
+    return {"folder": folder, "name": os.path.basename(folder), "notes": len(rows), "silent": silent,
             "drawings": sum(r["drawings"] for r in rows), "comments": sum(len(r["comments"]) for r in rows)}
 
 
@@ -1344,6 +1363,8 @@ def unsubmit(bid, name):
     if not safe_id(name) or not name.endswith("__" + bid):
         raise ValueError("neplatná revize")
     p = os.path.join(revize(), name)
+    if not os.path.isdir(p):
+        p = os.path.join(archiv(), "tiche", name)  # tiché schválení (bez zpětné vazby)
     with lock:
         if not os.path.isdir(p):
             return False
@@ -1367,7 +1388,7 @@ def reviews(include_archived=False):
         for name in os.listdir(base):
             r = load_json(os.path.join(base, name, "revize.json"), None)
             if r:
-                out.append({"folder": os.path.join(base, name), "name": name, "archived": archived, "batch": r.get("batch"),
+                out.append({"folder": os.path.join(base, name), "name": name, "archived": archived, "batch": r.get("batch"), "silent": bool(r.get("silent")),
                             "title": r.get("title"), "submitted": r.get("submitted"), "by": r.get("by"),
                             "notes": len(r.get("notes", [])), "md": os.path.join(base, name, "revize.md")})
     out.sort(key=lambda r: r["submitted"] or "")

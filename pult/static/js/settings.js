@@ -334,7 +334,7 @@ export function openHelp() {
     ["Položky a připomínky"],
     ["Předchozí / další položka", k("↑"), k("↓")], ["Předchozí / další připomínka", k("⇧N"), k("N")], ["Napsat komentář k snímku", k("C")],
     ["Diktovat mikrofonem (zapnout / vypnout)", k("D")],
-    ["Schválit / zamítnout položku", k("S"), k("X")], ["Odeslat revizi Claudovi", k(`${MOD} Enter`)], ["Přehrávat spolu", k("T")],
+    ["Schválit a odeslat (bez připomínek agenta nebudí)", k("S")], ["Odeslat revizi Claudovi", k(`${MOD} Enter`)], ["Přehrávat spolu", k("T")],
     ["Kreslení"],
     ["Pero, šipka, kroužek, obdélník", k("P"), k("A"), k("O"), k("R")], ["Guma", k("E")], ["Barvy", k("1 až 6")],
     ["Tenčí / silnější", k("["), k("]")], ["Zpět / znovu", k(`${MOD}Z`), k(`⇧${MOD}Z`)], ["Smazat kresbu na snímku", k("Delete")],

@@ -1,5 +1,5 @@
 // Pult: hlavní modul (spojení se serverem, navigace, pás položek, zkratky, lidé na pultu).
-const VERSION = "2.16.1";
+const VERSION = "2.17.0";
 import { $, $$, S, store, api, dialog, clientId, clock, esc, icon, on, emit, toast, ago, plural, initials, isTouch, anyDialog, dialogs, closeMenu, menu, fmtTC, dbg, md } from "./core.js";
 import * as P from "./player.js";
 import * as D from "./draw.js";
@@ -692,8 +692,7 @@ document.addEventListener("keydown", (e) => {
     case "n": used(); if (!P.nextNote(1)) toast("Další připomínka už není", { ms: 1200 }); break;
     case "N": used(); if (!P.nextNote(-1)) toast("Předchozí připomínka už není", { ms: 1200 }); break;
     case "c": case "C": used(); N.focusComposer(); break;
-    case "s": case "S": used(); N.setVerdict("ok"); break;
-    case "x": case "X": used(); N.setVerdict("no"); break;
+    case "s": case "S": used(); N.approve(); break;
     case "t": case "T": used(); setTogether(!S.together); break;
     case "g": case "G": used(); P.cycleZones(); break;
     case "p": case "P": used(); D.setTool("pen"); break;

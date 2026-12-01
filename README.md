@@ -2,7 +2,7 @@
 
 # Pult
 
-**Review images and videos with your AI agent.** Your AI agent (Claude Code, Codex) or anyone on your team sends images and videos to Pult. You go through them, draw right on the exact frame, comment, approve or reject. One click sends the review back to the agent, which knows exactly what to fix and where.
+**Review images and videos with your AI agent.** Your AI agent (Claude Code, Codex) or anyone on your team sends images and videos to Pult. You go through them, draw right on the exact frame, comment, approve. One click sends the review back to the agent, which knows exactly what to fix and where.
 
 *Česky: [README.cs.md](README.cs.md)*
 
@@ -33,7 +33,7 @@ Update Pult: https://github.com/janpils/pult (follow "Updating" in INSTALL.md)
 ## What you can do
 
 - **Draw on the exact frame:** pen, arrow, ellipse, rectangle, with mouse, pen tablet or Apple Pencil. Every stroke belongs to one precise frame.
-- **Comment on a frame or the whole video**, approve (S) or reject (X) each item.
+- **Comment on a frame or the whole video**, approve each item with one click (S): an approval without notes is sent at once and your agent is not woken.
 - **Dictate your notes:** press D, play the video and talk. Each sentence becomes a comment on the frame where you started saying it. Transcription via ElevenLabs Scribe (best quality, your own API key) or local Whisper (free, private).
 - **Send the review to Claude:** when Claude sent the batch, the review lands straight in that chat. Pult then shows *Claude is working* with live progress and *Claude is done* when it's finished.
 - **Play in sync across devices:** your Mac and iPad switch items together; *Together* mode syncs playback for the whole team, with an audio offset slider for AirPods.

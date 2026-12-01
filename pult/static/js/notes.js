@@ -347,15 +347,22 @@ export function updateVerdict() {
   $$("#verdict .vbtn").forEach((b) => b.classList.toggle("on", !!v && v.v === b.dataset.v));
   $("#verdict").hidden = !item();
 }
-export function setVerdict(val) {
-  if (!item()) return;
-  const cur = S.notes.verdicts[S.n];
-  const v = cur && cur.v === val ? null : val;
-  change({ op: "verdict", n: S.n, v, by: S.me.name });
+// Schválit = schválit položku a rovnou odeslat. Bez připomínek se revize agentovi vůbec nedoručí (nebudí ho).
+// U víc položek se odešle, až když jsou schválené všechny (jinak je verdikt informace pro agenta: kterou variantu chceš).
+export async function approve() {
+  if (!item() || !S.batch) return;
+  const n = S.n, all = S.batch.items.length, pad = `#${String(n).padStart(2, "0")}`;
+  const cur = S.notes.verdicts[n];
+  if (cur && cur.v === "ok") {
+    if (S.batch.status === "done") return toast("Už schváleno a odesláno.", { ms: 1400 });
+    if (all > 1) { change({ op: "verdict", n, v: null, by: S.me.name }); updateVerdict(); return toast(`${pad} bez verdiktu`, { ms: 1200 }); }
+  } else change({ op: "verdict", n, v: "ok", by: S.me.name });
   updateVerdict();
-  if (v) toast(v === "ok" ? `#${String(S.n).padStart(2, "0")} schváleno` : `#${String(S.n).padStart(2, "0")} zamítnuto`, { ms: 1400 });
+  const approved = S.batch.items.filter((it) => (S.notes.verdicts[it.n] || {}).v === "ok").length;
+  if (approved < all) return toast(`${pad} schváleno (${approved} z ${all}). Odešle se po schválení všech, nebo tlačítkem Odeslat revizi.`, { ms: 2600 });
+  await submit();
 }
-$$("#verdict .vbtn").forEach((b) => (b.onclick = () => setVerdict(b.dataset.v)));
+$$("#verdict .vbtn").forEach((b) => (b.onclick = approve));
 
 // ---------- souhrn a odeslání revize ----------
 function counts() {
@@ -370,7 +377,6 @@ export function summary() {
   if (c.d) parts.push(plural(c.d, "kresba", "kresby", "kreseb"));
   if (c.c) parts.push(plural(c.c, "komentář", "komentáře", "komentářů"));
   if (c.ok) parts.push(`✓ ${c.ok}`);
-  if (c.no) parts.push(`✕ ${c.no}`);
   if (c.m) parts.push(plural(c.m, "mix stemů", "mixy stemů", "mixů stemů"));
   if (c.r) parts.push(plural(c.r, "křivka", "křivky", "křivek"));
   const last = (S.batch.submissions || []).slice(-1)[0];
@@ -415,7 +421,8 @@ export async function submit() {
     const what = [r.notes ? plural(r.notes, "připomínka", "připomínky", "připomínek") : mixN ? "" : "bez připomínek",
       mixN ? plural(mixN, "mix stemů", "mixy stemů", "mixů stemů") : ""].filter(Boolean).join(", ");
     const waiting = (S.batches.find((x) => x.id === b.id) || {}).waiting;
-    toast(waiting ? `Revize odeslána Claudovi do chatu, který dávku poslal (${what}).`
+    if (r.silent) toast("Schváleno a odesláno. Claude o tom nedostane zprávu.", { action: "Vrátit", ms: 10000, onAction: () => unsubmit(b.id, r.name) });
+    else toast(waiting ? `Revize odeslána Claudovi do chatu, který dávku poslal (${what}).`
       : `Revize uložená (${what}). Claude ji uvidí, až mu napíšeš „koukni na pult“.`,
       { action: "Vrátit", ms: waiting ? 10000 : 14000, onAction: () => unsubmit(b.id, r.name) });
     emit("submitted", { batch: b.id });

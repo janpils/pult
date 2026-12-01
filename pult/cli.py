@@ -461,7 +461,12 @@ def review_text(bid, r):
 
 
 def cmd_wait(a):
-    """Čeká, až uživatel odešle revizi dávky, a vypíše ji (Claude to pouští na pozadí → revize přijde do chatu)."""
+    """Čeká, až uživatel odešle revizi dávky, a vypíše ji (Claude to pouští na pozadí → revize přijde do chatu).
+
+    Skončí jen tehdy, když chat má něco řešit: přišla revize se zpětnou vazbou, nebo odpověď na otázku.
+    Schválení bez připomínek a smazání dávky v Pultu čekání jen uspí (nic nevypíše a neskončí), protože každé
+    skončení procesu na pozadí chat probudí, pošle notifikaci a pálí tokeny. Když se dávka vrátí (Vrátit,
+    Obnovit), čekání se samo probere. Uspané čekání skončí, až skončí chat, který ho spustil."""
     bid = a.batch
     d = library.batch_dir(bid)
     if not os.path.isdir(d):
@@ -469,14 +474,30 @@ def cmd_wait(a):
     seen = {r["name"] for r in library.reviews(include_archived=True) if r.get("batch") == bid}
     answered = {k: (q.get("answer") or {}).get("at") for k, q in answers_of(bid).items()}
     mark = os.path.join(d, library.WAITING)
+    try:
+        owner = int(os.environ.get("CLAUDE_PID") or 0) or os.getppid()
+    except ValueError:
+        owner = os.getppid()
     t0 = time.time()
     last = 0
     try:
         while True:
-            if time.time() - last > 15:  # značka pro Pult: „Claude čeká na revizi“
+            b = library.load_json(os.path.join(d, "batch.json"), {})
+            sub = (b.get("submissions") or [{}])[-1]
+            quiet = b.get("status") == "dismissed" or (b.get("status") == "done" and sub.get("silent"))
+            if quiet:  # schváleno bez připomínek nebo smazáno: nic nehlásit, jen počkat, jestli se dávka nevrátí
+                if os.path.exists(mark) and library.load_json(mark, {}).get("pid") == os.getpid():
+                    try:
+                        os.remove(mark)
+                    except OSError:
+                        pass
+                last = 0
+                if owner > 1 and not pid_alive(owner):
+                    return  # chat, který čekání spustil, skončil: nikdo nebude probuzen
+            elif time.time() - last > 15:  # značka pro Pult: „Claude čeká na revizi“
                 library.save_json(mark, {"pid": os.getpid(), "since": library.now_iso(), "origin": origin(), "by": "wait"})
                 last = time.time()
-            new = [r for r in library.reviews(include_archived=True) if r.get("batch") == bid and r["name"] not in seen]
+            new = [r for r in library.reviews(include_archived=True) if r.get("batch") == bid and r["name"] not in seen and not r.get("silent")]
             if new:
                 r = new[-1]
                 if not library.claim_review(r["folder"]):  # mezitím ji do chatu doručil hlídač (pult guard)
@@ -485,7 +506,6 @@ def cmd_wait(a):
                 library.set_working(bid, r["name"])  # Pult ukáže „Claude pracuje“
                 print(review_text(bid, r))
                 return
-            b = library.load_json(os.path.join(d, "batch.json"), {})
             fresh = [q for q in b.get("questions") or [] if q.get("answer") and q["answer"].get("at") != answered.get(q["id"])]
             if fresh:
                 time.sleep(4)  # víc odpovědí najednou: chvíli počkat, ať přijdou spolu
@@ -494,16 +514,14 @@ def cmd_wait(a):
                 print("The user answered your question%s in Pult:\n\n%s\n\nAct on it. The review itself has not been sent yet: run "
                       "`pult wait %s` again in the background to get it." % ("s" if len(fresh) > 1 else "", answer_text(fresh), bid))
                 return
-            if b.get("status") == "dismissed":
-                print("Batch %s was removed from Pult, no review will come." % bid)
-                sys.exit(2)
-            if a.timeout and time.time() - t0 > a.timeout * 3600:
+            if not quiet and a.timeout and time.time() - t0 > a.timeout * 3600:
                 print("No review within %g h. When the user sends it, find it with: pult status" % a.timeout)
                 sys.exit(3)
-            time.sleep(2)
+            time.sleep(5 if quiet else 2)
     finally:
         try:
-            os.remove(mark)
+            if library.load_json(mark, {}).get("pid") == os.getpid():
+                os.remove(mark)
         except OSError:
             pass
 

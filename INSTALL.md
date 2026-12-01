@@ -55,7 +55,7 @@ pult add -t "Pult test" <any image or video>
 - **Windows:** open Pult from the Start menu; for its own window use Edge or Chrome › Pult's Settings › App › **Install Pult**.
 - The Pult server runs in the background at **http://localhost:7858** and starts by itself after every login (iPad and colleagues use it through Settings › Team).
 - Add files by dragging them into the window, with the **Add** button, or by asking you to "send it to Pult".
-- Draw right on the frame, type or dictate comments (microphone, key D), approve (S) or reject (X), then **Send review** (⌘/Ctrl+Enter).
+- Draw right on the frame, type or dictate comments (microphone, key D), approve (S, sends at once), then **Send review** (⌘/Ctrl+Enter).
 - Whenever you send something to Pult, run `pult wait <id>` in the background: the review then arrives straight in the chat. Otherwise read it when the user says "check Pult".
 - Team: Settings › Team › **Share on the network** gives a link and an access code for colleagues on the same network (on Windows, allow private networks in the firewall prompt).
 - Shortcuts: press **?** in Pult.

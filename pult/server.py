@@ -1007,12 +1007,12 @@ def copy_helper():
 def clipboard_ready(paths, names=None):
     """macOS: soubor z externího disku nebo z chráněné složky (Plocha, Dokumenty, Stažené, cloud) pomocník
     pro schránku neotevře (bez povolení by schránka zůstala prázdná nebo by vyskočil dotaz). Server ho
-    přečíst umí, tak do schránky jde jeho dočasná kopie se stejným jménem v knihovně (schranka/).
+    přečíst umí, tak do schránky jde jeho dočasná kopie se stejným jménem (schranka/ ve složce nastavení).
     Kopie starší než den se uklidí."""
     home = os.path.expanduser("~")
     guarded = ("/Volumes/",) + tuple(os.path.join(home, x) + os.sep for x in
                                      ("Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"))
-    root = os.path.join(library.root(), "schranka")
+    root = os.path.join(config.config_dir(), "schranka")  # vždy interní disk (knihovna může být sama na externím)
     if os.path.isdir(root):
         for name in os.listdir(root):
             old = os.path.join(root, name)

@@ -37,7 +37,9 @@ const EN = {
   "Zapracovává tvoji revizi": "Working on your review", "Revize je zapracovaná": "Review is done", "pracuje": "working", "hotovo": "done",
   "Až klikneš na Odeslat revizi, dorazí rovnou do chatu, který dávku poslal.": "When you click Send review, it goes straight to the chat that sent this batch.",
   // položky a přehrávání
-  "Schválit": "Approve", "Zamítnout": "Reject", "Schválit (S)": "Approve (S)", "Zamítnout (X)": "Reject (X)", "Líbí se": "Like", "Nelíbí se": "Dislike",
+  "Schválit": "Approve", "Zamítnout": "Reject", "Schválit (S)": "Approve (S)", "Schválit a odeslat (S). Bez připomínek se agent nebudí.": "Approve and send (S). Without notes the agent is not woken.",
+  "Schváleno a odesláno. Claude o tom nedostane zprávu.": "Approved and sent. Claude gets no message about it.", "Už schváleno a odesláno.": "Already approved and sent.",
+  "Schválit a odeslat (bez připomínek agenta nebudí)": "Approve and send (the agent is not woken without notes)", "Líbí se": "Like", "Nelíbí se": "Dislike",
   "Schválit / zamítnout položku": "Approve / reject item", "schváleno": "approved", "zamítnuto": "rejected",
   "Sdílet nebo stáhnout": "Share or download", "Přetáhni do Zpráv, Mailu nebo Finderu": "Drag into Messages, Mail or Finder",
   "Kopírovat soubor (pak ⌘V ve Zprávách)": "Copy file (then ⌘V in Messages)", "Ukázat ve Finderu": "Show in Finder",

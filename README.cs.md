@@ -35,7 +35,7 @@ Aktualizuj Pult: https://github.com/janpils/pult (postupuj podle části „Upda
 1. **Přidání:** řekni Claudovi „pošli to na Pult“, přetáhni soubory nebo celou složku do okna, nebo tlačítko **Přidat**. Volitelně složka **Vstup** (Nastavení › Knihovna): co do ní uložíš, objeví se na Pultu samo.
 2. **Revize:** procházej položky (↑ ↓), přehrávej (mezerník) nebo jako ve střižně **J K L** (L zrychluje 1× → 1,5× → 2×, J pouští pozpátku, K zastaví), po snímcích čárka a tečka, o 5 vteřin šipky ← →, posouvej dvěma prsty po trackpadu. Kresli myší, perem nebo Apple Pencilem: pero, šipka, kroužek, obdélník. Komentář ke snímku napíšeš klávesou **C**.
 3. **Diktování:** klávesa **D** (nebo mikrofon vedle přehrávání) zapne mikrofon. Pouštěj si video, zastavuj, mluv, kresli. Mikrofon zapneš jednou na celou revizi a mluvíš, kdy chceš: každá věta se sama přepíše do komentáře přesně k snímku, kde jsi ji začal říkat, i když video zrovna běží. Přepis dělá přímo tvůj počítač (Whisper nebo NVIDIA Parakeet, přepneš v Nastavení › Diktování). Nejlíp se sluchátky, ať mikrofon neslyší zvuk videa. Na iPadu diktování jde přes zabezpečenou adresu (návod v Nastavení › Diktování), zvuk z iPadu přepisuje počítač.
-4. **Verdikt:** **S** schválit, **X** zamítnout (u variant: kterou chceš).
+4. **Schválit:** **S** (nebo tlačítko) položku schválí a rovnou odešle. Bez připomínek se agent vůbec nebudí, takže to nestojí tokeny ani notifikaci. U víc variant se odešle, až když schválíš všechny, jinak je schválení informace pro agenta, kterou variantu chceš.
 5. **Odeslat revizi** (⌘/Ctrl + Enter). Když dávku poslal Claude a svítí štítek **Claude čeká na tvoji revizi**, dorazí mu revize rovnou do chatu. Jinak ji uvidí, až mu řekneš „koukni na Pult“.
 
 ## Křivky, zvuk a otázky
