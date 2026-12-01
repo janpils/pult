@@ -102,7 +102,7 @@ export function layout() {
   const vw = viewport.clientWidth - padL - pad, vh = viewport.clientHeight - pad * 2;
   let k = Math.max(0.01, Math.min(vw / w, vh / h));
   // s překryvem sítě se širší video (4:5, 1:1, 16:9) vejde do telefonu na šířku: zmenšit tak, aby byl vidět celý telefon
-  if (OVERLAYS[S.zones] && w / h >= FILL_MAX) k = Math.max(0.01, Math.min(vw * 978 / 1080 / w, vh * 978 / 1920 / w));
+  if (OVERLAYS[S.zones] && w / h >= FILL_MAX) k = Math.max(0.01, Math.min(vw * 968 / 1080 / w, vh * 968 / 1920 / w));
   const W = Math.round(w * k), H = Math.round(h * k);
   wrap.style.width = W + "px"; wrap.style.height = H + "px";
   wrap.style.marginLeft = (padL - pad) + "px";
@@ -469,7 +469,7 @@ export function applyZoom() {
 export function resetZoom(redraw = true) { S.zoom = { k: 1, x: 0, y: 0 }; wrap.style.transform = ""; if (redraw) sizeCanvas(); }
 
 // ---------- překryv sociálních sítí (Reels, TikTok, Shorts) ----------
-// Telefon (978 × 1920 z plochy 1080 × 1920): video na výšku ho vyplní a po stranách se ořízne,
+// Telefon (968 × 1920 z plochy 1080 × 1920, změřeno na Instagramu): video na výšku ho vyplní a po stranách se ořízne,
 // širší video leží přes celou šířku uprostřed. Překryv jde posunout za úchyt nahoře (dvojklik vrátí).
 const FILL_MAX = 0.66;
 let zonesDy = 0;
@@ -483,7 +483,7 @@ function drawZones() {
   const W = wrap.clientWidth, H = wrap.clientHeight;
   if (!W || !H) return;
   const fill = W / H < FILL_MAX;
-  const bh = fill ? H : (W * 1920) / 978, bw = (bh * 1080) / 1920;
+  const bh = fill ? H : (W * 1920) / 968, bw = (bh * 1080) / 1920;
   const bl = (W - bw) / 2, bt = (H - bh) / 2 + zonesDy * bh;
   Object.assign(box.style, { left: bl + "px", top: bt + "px", width: bw + "px", height: bh + "px", right: "auto", bottom: "auto" });
   const u = 1920 / bh, v = { x: -bl * u, y: -bt * u, w: W * u, h: H * u };

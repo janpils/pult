@@ -39,7 +39,8 @@ const defs = `<defs><linearGradient id="gDown" x1="0" y1="0" x2="0" y2="1"><stop
   <linearGradient id="gUp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".6"/></linearGradient>
   <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity=".55"/></filter></defs>`;
 
-// Souřadnice podle šablon Guideify (1080 × 1920): telefon z videa 9:16 ořízne 51 px vlevo i vpravo,
+// Souřadnice podle šablon Guideify (1080 × 1920), ověřené screenshotem z iPhonu: Instagram z videa 9:16 ořízne 56 px vlevo i vpravo
+// (výška zůstane celá),
 // spodní lišta aplikace leží pod videem, ne přes něj.
 function reels() {
   return shade(0, 300, false) + shade(1330, 590, true) + `<g filter="url(#sh)">` +
@@ -84,10 +85,10 @@ export const OVERLAYS = [null, { name: "Instagram Reels", draw: reels }, { name:
 
 // v: kde leží video v prostoru překryvu (1080 × 1920). Mimo video je v aplikaci černo, okraje mimo telefon jsou oříznuté.
 export function overlaySvg(z, v = { x: 0, y: 0, w: 1080, h: 1920 }) {
-  const out = `M-4000 -4000H5080V5920H-4000Z M51 0H1029V1920H51Z`;
+  const out = `M-4000 -4000H5080V5920H-4000Z M56 0H1024V1920H56Z`;
   const black = v.x <= 0.5 && v.y <= 0.5 && v.w >= 1079 && v.h >= 1919 ? "" :
-    `<path d="M51 0H1029V1920H51Z M${v.x} ${v.y}h${v.w}v${v.h}h${-v.w}Z" fill="#000" fill-rule="evenodd" opacity=".88"/>`;
+    `<path d="M56 0H1024V1920H56Z M${v.x} ${v.y}h${v.w}v${v.h}h${-v.w}Z" fill="#000" fill-rule="evenodd" opacity=".88"/>`;
   return `<svg viewBox="0 0 1080 1920" preserveAspectRatio="none" width="100%" height="100%" overflow="visible" font-family="-apple-system, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif">${defs}` +
     `${black}<path d="${out}" fill="#000" fill-rule="evenodd" opacity=".72"/>${z.draw()}` +
-    `<rect x="51" y="0" width="978" height="1920" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2"/></svg>`;
+    `<rect x="56" y="0" width="968" height="1920" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2"/></svg>`;
 }

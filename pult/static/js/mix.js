@@ -9,7 +9,7 @@ import { op } from "./notes.js";
 const MIN_DB = -24, MAX_DB = 12;
 const cache = new Map();          // "dávka:n" → { stems: [{ name, buf }], err, promise }
 let ctx = null, master = null;
-let cur = null;                   // { key, stems: [{ name, buf, gain }], sources: [], t0, off }
+let cur = null;                   // { key, stems: [{ name, buf, gain }], sources: [{ src, fade }], t0, off, started }
 let mode = store.get("mixMode", "stems");   // "stems" | "orig"
 const local = { mute: new Set(), solo: new Set() };   // jen pro poslech, do revize nejde
 let dragging = false, sendTimer = 0;
@@ -62,28 +62,68 @@ function setStemsOn(v) {
   updateVolume();   // video samo ztichne, hlasitost platí pro stemy
 }
 
-function stopSources() {
+// Hodiny videa: čas právě zobrazeného snímku z requestVideoFrameCallback. vid.currentTime je hrubší
+// (WebKit ho hned po startu drží a pak poskočí), podle něj by stemy po mezerníku přeskakovaly.
+let vf = null, vfGen = 0;             // { media, perf }: snímek s časem videa `media` se ukáže v performance.now() == perf
+function watchFrames() {
+  vf = null;
+  if (!vid.requestVideoFrameCallback) return;
+  const gen = ++vfGen;
+  const cb = (now, md) => {
+    if (gen !== vfGen || vid.paused) return;
+    vf = { media: md.mediaTime, perf: md.expectedDisplayTime || now };
+    if (active() && !cur.sources.length && !vid.seeking) startSources();   // stemy startují s prvním snímkem
+    vid.requestVideoFrameCallback(cb);
+  };
+  vid.requestVideoFrameCallback(cb);
+}
+function videoAt(p) {
+  const t = vf ? vf.media + (p - vf.perf) / 1000 * vid.playbackRate : null;
+  // starý snímek (okno v pozadí, zpožděné snímky): radši hrubší currentTime než úplně vedle
+  return t != null && Math.abs(t - vid.currentTime) < 0.15 ? t : vid.currentTime;
+}
+// čas kontextu, který zní z reproduktoru v performance.now() == p
+function heardCtx(p) {
+  const ts = ctx.getOutputTimestamp && ctx.getOutputTimestamp();
+  if (ts && ts.performanceTime > 0) return ts.contextTime + (p - ts.performanceTime) / 1000;
+  return ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0);
+}
+
+// fade: jak rychle staré zdroje doznívají (krátce při pauze, déle při opravě rozjetí, ať se prolnou s novými)
+function stopSources(fade = 0.012) {
   if (!cur) return;
-  for (const s of cur.sources) { try { s.stop(); } catch {} try { s.disconnect(); } catch {} }
+  const now = ctx ? ctx.currentTime : 0;
+  for (const { src, fade: g } of cur.sources) {
+    try {
+      g.gain.cancelScheduledValues(now);
+      g.gain.setValueAtTime(g.gain.value, now);
+      g.gain.linearRampToValueAtTime(0, now + fade);
+      src.stop(now + fade + 0.01);
+      src.onended = () => { try { src.disconnect(); g.disconnect(); } catch {} };
+    } catch { try { src.disconnect(); g.disconnect(); } catch {} }
+  }
   cur.sources = [];
 }
 
-function startSources() {
-  stopSources();
+function startSources(fade, force) {
+  stopSources(fade);
   if (!active() || vid.paused || vid.seeking || !audio()) return;
-  const lat = (ctx.outputLatency || ctx.baseLatency || 0);
-  const off = vid.currentTime + lat;   // to, co bude slyšet, až zvuk projde výstupem
-  const at = ctx.currentTime + 0.01;
+  if (vid.requestVideoFrameCallback && !vf && !force) return;   // počká na první snímek (watchFrames)
+  const p = performance.now(), at = ctx.currentTime + 0.03;
+  const off = videoAt(p) + (at - heardCtx(p));   // vzorek `off` zazní přesně, když video ukáže stejný čas
   for (const st of cur.stems) {
     if (off >= st.buf.duration) continue;
-    const src = ctx.createBufferSource();
+    const src = ctx.createBufferSource(), g = ctx.createGain();
     src.buffer = st.buf;
-    src.connect(st.gain);
+    src.connect(g); g.connect(st.gain);
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(1, at + 0.015);   // bez lupnutí
     src.start(at, Math.max(0, off));
-    cur.sources.push(src);
+    cur.sources.push({ src, fade: g });
   }
-  cur.t0 = at; cur.off = off;
+  cur.t0 = at; cur.off = off; cur.started = p; cur.drifts = 0;
 }
+const drift = () => cur.off + (heardCtx(performance.now()) - cur.t0) - videoAt(performance.now());
 
 function applyGains() {
   if (!cur || !cur.stems) return;
@@ -128,8 +168,8 @@ export function refresh() {
     if (cur) { stopSources(); for (const st of cur.stems || []) { try { st.gain.disconnect(); } catch {} } }
     cur = { key: k, n: it.n, stems: null, sources: [] };
     local.mute.clear(); local.solo.clear();
-    // stemy se stahují, až když je chce někdo slyšet (otevřený mixer nebo přehrávání)
-    if (mode === "stems" && (ctx || !panel.hidden)) load(it);
+    // stemy se načtou hned, ať první mezerník nezačne původním zvukem a pak nepřeskočí na stemy
+    if (mode === "stems") load(it);
     attach();
   } else refreshOn();
 }
@@ -140,17 +180,22 @@ function ensureLoaded() {
 }
 
 // ---------- synchronizace s videem ----------
-vid.addEventListener("play", () => { if (cur && mode === "stems") { audio(); ensureLoaded(); } });
-vid.addEventListener("playing", () => { refreshOn(); startSources(); });
-for (const ev of ["pause", "waiting", "seeking", "ended", "emptied"]) vid.addEventListener(ev, stopSources);
-vid.addEventListener("seeked", () => { if (!vid.paused) startSources(); });
+vid.addEventListener("play", () => { if (cur && mode === "stems") { audio(); ensureLoaded(); } watchFrames(); });
+function kick() {
+  if (!cur || !cur.sources.length) startSources();
+  // snímky nechodí (okno v pozadí): po chvilce start podle currentTime, ať nezačne tichem
+  setTimeout(() => { if (active() && !cur.sources.length && !vid.paused && !vid.seeking) startSources(undefined, true); }, 80);
+}
+vid.addEventListener("playing", () => { refreshOn(); kick(); });
+for (const ev of ["pause", "waiting", "seeking", "ended", "emptied"]) vid.addEventListener(ev, () => { stopSources(); vf = null; });
+vid.addEventListener("seeked", () => { if (!vid.paused) { watchFrames(); kick(); } });
 vid.addEventListener("ratechange", () => { refreshOn(); if (!vid.paused) startSources(); render(); });
 setInterval(() => {
   if (!active() || vid.paused || vid.seeking) return;
   if (!cur.sources.length) return startSources();
-  const lat = (ctx.outputLatency || ctx.baseLatency || 0);
-  const heard = cur.off + (ctx.currentTime - cur.t0), want = vid.currentTime + lat;
-  if (Math.abs(heard - want) > 0.045) startSources();   // drift, smyčka, zaseknutí videa
+  if (performance.now() - cur.started < 400) return;   // start se ještě usazuje
+  // rozjetí (zaseknuté video, smyčka): oprava až po dvou měřeních po sobě, s prolnutím místo skoku
+  if (Math.abs(drift()) > 0.04) { if (++cur.drifts >= 2) startSources(0.05); } else cur.drifts = 0;
 }, 250);
 on("volume", () => { if (master) master.gain.setTargetAtTime(userVolume(), ctx.currentTime, 0.015); });
 on("frame", refresh);
@@ -267,5 +312,5 @@ document.addEventListener("pointerdown", (e) => {
 export function state() {
   const lat = ctx ? (ctx.outputLatency || ctx.baseLatency || 0) : 0;
   return { ctx: ctx && ctx.state, mode, active: active(), stems: cur && cur.stems && cur.stems.map((x) => [x.name, +x.gain.gain.value.toFixed(3), +x.buf.duration.toFixed(2)]),
-    playing: cur ? cur.sources.length : 0, drift: cur && cur.sources.length ? +((cur.off + (ctx.currentTime - cur.t0)) - (vid.currentTime + lat)).toFixed(3) : null };
+    playing: cur ? cur.sources.length : 0, lat, frameClock: !!vf, drift: cur && cur.sources.length ? +drift().toFixed(3) : null };
 }
