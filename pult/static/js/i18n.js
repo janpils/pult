@@ -25,7 +25,7 @@ const EN = {
   "Nastavení": "Settings", "Profil": "Profile", "Knihovna": "Library", "Přehrávání": "Playback", "Diktování": "Dictation", "Tým": "Team",
   "Aplikace": "App", "O Pultu": "About Pult", "Jméno": "Name", "Barva": "Color", "Jazyk": "Language",
   // horní lišta a panely
-  "Dávky": "Batches", "Dávky (B)": "Batches (B)", "Připomínky": "Notes", "Připomínky (\\)": "Notes (\\)", "Dávky / připomínky": "Batches / notes",
+  "Dávky": "Batches", "Dávky (B)": "Batches (B)", "Dávky (⌘B)": "Batches (⌘B)", "Připomínky (⌘.)": "Notes (⌘.)", "Připomínky": "Notes", "Připomínky (\\)": "Notes (\\)", "Dávky / připomínky": "Batches / notes",
   "Spolu": "Together", "Přehrávat spolu": "Play together",
   "Přehrávat spolu: přehrávání, posun a přepínání se sdílí s ostatními zařízeními (T)": "Play together: playback, seeking and switching are shared with your other devices (T)",
   "Tým a sdílení": "Team and sharing", "Klávesové zkratky": "Keyboard shortcuts", "Klávesové zkratky (?)": "Keyboard shortcuts (?)",

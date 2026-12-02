@@ -351,7 +351,7 @@ export function openHelp() {
     ["Zpět / znovu", k(`${MOD}Z`), k(`⇧${MOD}Z`)], ["Smazat klíč", k("Delete")], ["Přidat klíč / vybrat úsek", k("dvojklik"), k("klik na křivku")],
     ["Rozdělit táhla / zamknout směr", k("Alt"), k("⇧ při tažení")],
     ["Okno"],
-    ["Dávky / připomínky", k("B"), k("\\")], ["Překryv Instagram Reels, TikTok, Shorts", k("G")], ["Zkratky", k("?")],
+    ["Dávky / připomínky", k(`${MOD}B`), k(`${MOD}.`), k("B"), k("\\")], ["Překryv Instagram Reels, TikTok, Shorts", k("G")], ["Zkratky", k("?")],
     ["Dávky"],
     ["Vybrat víc dávek", k(`${MOD} klik`), k("⇧ klik")], ["Smazat vybrané (po kliknutí do seznamu)", k("⌫")], ["Vybrat všechny", k(`${MOD}A`)],
   ];

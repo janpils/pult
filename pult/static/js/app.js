@@ -1,5 +1,5 @@
 // Pult: hlavní modul (spojení se serverem, navigace, pás položek, zkratky, lidé na pultu).
-const VERSION = "2.18.11";
+const VERSION = "2.18.12";
 import { $, $$, S, store, api, dialog, clientId, clock, esc, icon, on, emit, toast, ago, plural, initials, isTouch, anyDialog, dialogs, closeMenu, menu, fmtTC, dbg, md } from "./core.js";
 import * as P from "./player.js";
 import * as D from "./draw.js";
@@ -715,6 +715,15 @@ document.addEventListener("keydown", (e) => {
     case "?": used(); openHelp(); break;
   }
 });
+
+// ⌘B levý panel (dávky), ⌘. pravý panel (připomínky). Zachytí se dřív než v polích pro psaní,
+// která si klávesy jinak nechávají, takže fungují i při psaní komentáře. Podle fyzické klávesy (e.code),
+// ať je jedno, jestli je zapnutá česká klávesnice.
+document.addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || anyDialog() || (e.code !== "KeyB" && e.code !== "Period")) return;
+  e.preventDefault(); e.stopPropagation();
+  e.code === "KeyB" ? toggleSide() : toggleNotes();
+}, true);
 
 // ---------- start ----------
 if ("serviceWorker" in navigator && (location.hostname === "localhost" || location.protocol === "https:" || location.hostname === "127.0.0.1")) {
