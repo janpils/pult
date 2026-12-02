@@ -281,7 +281,8 @@ function uploadAtt(bid, a) {
   return new Promise((res) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", `/api/upload/${encodeURIComponent(bid)}?att=1&name=${encodeURIComponent(a.name)}`);
-    xhr.upload.onprogress = (e) => { a.progress = e.total ? e.loaded / e.total : 0; renderPending(); };
+    let raf = 0;  // proužek nejvýš jednou za snímek obrazovky
+    xhr.upload.onprogress = (e) => { a.progress = e.total ? e.loaded / e.total : 0; if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderPending(); }); };
     xhr.onload = () => { let j = {}; try { j = JSON.parse(xhr.responseText); } catch {}
       if (xhr.status < 300 && j.path) { a.path = j.path; a.progress = 1; } else { a.error = j.error || String(xhr.status); toast("Přílohu se nepodařilo nahrát: " + a.error, { error: true }); }
       renderPending(); res(); };
@@ -289,13 +290,27 @@ function uploadAtt(bid, a) {
     xhr.send(a.file);
   });
 }
+// Náhled přílohy se vytvoří jednou a pak se mění jen proužek nahrávání. Dřív se celý seznam překresloval
+// s každým kouskem nahrávání: u velkého videa to byly stovky nových přehrávačů za vteřinu a Pult zamrzl.
 function renderPending() {
   const box = $("#attPending");
   box.hidden = !pend.length;
-  box.innerHTML = pend.map((a) => `<div class="att-chip${a.error ? " err" : ""}" data-id="${a.id}" title="${esc(a.name)}">`
-    + (a.url && a.kind === "image" && !/\.(heic|heif|tiff?|bmp)$/i.test(a.name) ? `<img src="${a.url}" alt="">` : a.url && a.kind === "video" ? `<video muted src="${a.url}#t=0.1"></video>` : `<span class="nm">${esc(a.name)}</span>`)
-    + `<button class="x" title="Odebrat">${icon("x")}</button>`
-    + (a.path || a.error ? "" : `<span class="up"><i style="width:${Math.round(a.progress * 100)}%"></i></span>`) + `</div>`).join("");
+  const have = new Map([...box.children].map((el) => [el.dataset.id, el]));
+  for (const [id, el] of have) if (!pend.some((a) => a.id === id)) { const v = el.querySelector("video"); if (v) { v.removeAttribute("src"); v.load(); } el.remove(); }
+  for (const a of pend) {
+    let el = have.get(a.id);
+    if (!el) {
+      el = document.createElement("div");
+      el.dataset.id = a.id; el.title = a.name;
+      el.innerHTML = (a.url && a.kind === "image" && !/\.(heic|heif|tiff?|bmp)$/i.test(a.name) ? `<img src="${a.url}" alt="">` : a.url && a.kind === "video" ? `<video muted preload="metadata" src="${a.url}#t=0.1"></video>` : `<span class="nm">${esc(a.name)}</span>`)
+        + `<button class="x" title="Odebrat">${icon("x")}</button><span class="up"><i></i></span>`;
+      box.appendChild(el);
+    }
+    el.className = "att-chip" + (a.error ? " err" : "");
+    const up = el.querySelector(".up");
+    up.hidden = !!(a.path || a.error);
+    up.firstChild.style.width = Math.round(a.progress * 100) + "%";
+  }
 }
 $("#attPending").addEventListener("click", (e) => {
   const x = e.target.closest(".x"), chip = e.target.closest(".att-chip");
