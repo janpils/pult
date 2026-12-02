@@ -190,7 +190,7 @@ const EN = {
   "Mix stemů": "Stem mix", "Mix stemů: hlasitost dialogu, efektů a hudby": "Stem mix: volume of dialogue, effects and music",
   "Mix stemů: hlasitost dialogu, efektů a hudby (X)": "Stem mix: volume of dialogue, effects and music (X)",
   "Mix stemů (otevřít / zavřít)": "Stem mix (open / close)", "Mix: vybrat stopu": "Mix: select track",
-  "Mix: hlasitost o 1 dB / o 5 dB": "Mix: volume by 1 dB / 5 dB", "Tohle video nemá stemy": "This video has no stems", "Stemy": "Stems", "Původní zvuk": "Original audio",
+  "Mix: hlasitost o 1 dB / o 5 dB": "Mix: volume by 1 dB / 5 dB", "Otevřít / zavřít mix stemů": "Open / close the stem mix", "Vybrat stopu (při otevřeném mixu)": "Select a track (mix open)", "Hlasitost stopy o 1 dB / o 5 dB": "Track volume by 1 dB / 5 dB", "Tohle video nemá stemy": "This video has no stems", "Stemy": "Stems", "Původní zvuk": "Original audio",
   "Vynulovat": "Reset", "Hlasitosti odejdou v revizi.": "The volumes go out with the review.", "Posuvníky nebo šipky ← → mění hlasitost stop (s ⇧ o 5 dB). Odejde to v revizi.": "Sliders or ← → change the track volume (⇧ for 5 dB). It goes out with the review.", "Posuvníky mění hlasitost stop. Odejde to v revizi.": "Sliders change the track volumes. It goes out with the review.",
   "Připravuji stemy…": "Preparing stems…", "Načítám stemy…": "Loading stems…", "Při jiné rychlosti než 1× hraje původní zvuk videa.": "At speeds other than 1× the original video audio plays.",
   "Hrají stemy podle mixu": "Playing the stems with your mix", "Hraje původní zvuk videa": "Playing the original video audio", "nejde připravit": "could not be prepared",
