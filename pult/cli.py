@@ -542,6 +542,36 @@ def pid_alive(pid):
         return False
 
 
+def remind_unfinished(sid):
+    """Revize doručená do chatu, ale nezpracovaná (chat ji převzal a nearchivoval).
+
+    Stává se, když chat při doručení revize narazí na limit, spadne, nebo se jeho konverzace zhustí dřív,
+    než si výsledek `pult wait` přečte: v souhrnu pak zůstane jen „čeká se na revizi“ a agent si myslí,
+    že žádná nepřišla. Po zhuštění (SessionStart compact) nebo obnovení chatu se mu proto revize připomene
+    celá. Chat, který na ní zrovna pracuje, jen pokračuje.
+    """
+    from datetime import datetime, timedelta  # noqa: PLC0415
+    fresh = (datetime.now() - timedelta(days=3)).isoformat(timespec="seconds")
+    todo = []
+    for r in library.reviews():
+        bid = r.get("batch")
+        if (r.get("submitted") or "") < fresh or not library.safe_id(bid or "") or not library.delivered(r["folder"]):
+            continue
+        d = library.batch_dir(bid)
+        b = library.load_json(os.path.join(d, "batch.json"), None)
+        if not b or (b.get("origin") or {}).get("session") != sid or (library.working(d) or {}).get("review") != r["name"]:
+            continue
+        todo.append(review_text(bid, r))
+    if not todo:
+        return
+    sys.stderr.write("Pult: after the conversation was compacted or resumed, reminding you of %s you already received "
+                     "but have not finished (not archived). Your summary may say you are still waiting for it: you are not. "
+                     "If you are already working on it, just continue. If it is done, archive it.\n\n%s\n"
+                     % ("a review" if len(todo) == 1 else "%d reviews" % len(todo), "\n\n---\n\n".join(todo)))
+    sys.stderr.flush()
+    sys.exit(2)
+
+
 def cmd_guard(a):
     """Hlídač revizí pro jeden chat Claude Code (hook SessionStart a Stop s asyncRewake).
 
@@ -559,6 +589,8 @@ def cmd_guard(a):
     sid = a.session or info.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID")
     if not sid or not library.safe_id(sid):
         return
+    if info.get("hook_event_name") == "SessionStart" and info.get("source") in ("compact", "resume"):
+        remind_unfinished(sid)  # po zhuštění nebo obnovení chatu: revize, kterou chat převzal a nedokončil
     gdir = os.path.join(config.config_dir(), "guards")
     os.makedirs(gdir, exist_ok=True)
     pidf = os.path.join(gdir, sid + ".pid")
