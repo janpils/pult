@@ -8,8 +8,7 @@ var items: [NSPasteboardItem] = []
 for p in paths {
     let it = NSPasteboardItem()
     it.setString(URL(fileURLWithPath: p).absoluteString, forType: .fileURL)
-    // i cesta jako text: kde soubor jako přílohu nevezmou (chat s Claudem a video), vloží se aspoň cesta
-    it.setString(p, forType: .string)
+    // žádný text navíc: Zprávy by pak vložily cestu místo souboru
     items.append(it)
 }
 let ok = pb.writeObjects(items)

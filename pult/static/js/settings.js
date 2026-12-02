@@ -332,6 +332,7 @@ export function openHelp() {
     ["Dopředu, každým stiskem rychleji (až 4×)", k("L")], ["Pozpátku, každým stiskem rychleji (až 4×)", k("J")],
     ["O snímek zpět / vpřed", k(","), k(".")], ["O 5 s zpět / vpřed", k("←"), k("→")], ["O vteřinu zpět / vpřed", k("⇧←"), k("⇧→")],
     ["Začátek / konec", k("Home"), k("End")], ["Rychlost 1× / 1,5× / 2×", k("tlačítka u časové osy")], ["Smyčka", k("⇧L")], ["Ztlumit", k("M")], ["Celá obrazovka (kino)", k("F")],
+    ["Mix stemů (otevřít / zavřít)", k("X")], ["Mix: vybrat stopu", k("↑"), k("↓")], ["Mix: hlasitost o 1 dB / o 5 dB", k("←"), k("→"), k("⇧←"), k("⇧→")],
     ["Posun dvěma prsty", k("trackpad ⟷")], ["Přiblížit / oddálit", k(`${MOD} + kolečko`), k("sevřít prsty")], ["Přizpůsobit obraz", k("0")],
     ["Položky a připomínky"],
     ["Předchozí / další položka", k("↑"), k("↓")], ["Předchozí / další připomínka", k("⇧N"), k("N")], ["Napsat komentář k snímku", k("C")],

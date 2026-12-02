@@ -609,9 +609,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.need_local():
                     return
                 ns = body.get("ns") or [body.get("n")]
-                files = [f for f in (item_file(str(body.get("id")), int(n or 0)) for n in ns[:200]) if f[0]]
+                bid = str(body.get("id"))
+                files, mixed = [], 0
+                for n in ns[:200]:
+                    p, name = item_file(bid, int(n or 0))
+                    if p:
+                        p, name, m = mixed_copy(bid, int(n or 0), p, name)  # pohnul stemy: video s jeho mixem
+                        mixed += m
+                        files.append((p, name))
                 paths = [p for p, _ in files]
-                return self.send_json({"ok": bool(paths) and copy_files(paths, [n for _, n in files]), "count": len(paths)})
+                return self.send_json({"ok": bool(paths) and copy_files(paths, [n for _, n in files]), "count": len(paths), "mixed": mixed})
             if path == "/api/trash/empty":
                 if not self.need_local():
                     return
@@ -624,8 +631,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/command":  # pult reload: obnovit stránku na všech zařízeních
                 if not self.need_local():
                     return
-                if body.get("cmd") in ("reload",):
-                    broadcast({"type": body["cmd"]})
+                if body.get("cmd") in ("reload", "selftest", "trace"):  # selftest a trace: ladění přehrávání v aplikaci na Macu
+                    broadcast({"type": body["cmd"], "cycles": int(body.get("cycles") or 6)})
                 return self.send_json({"ok": True})
             if path == "/api/log":
                 write_debug(self.ip(), body)
@@ -1008,6 +1015,56 @@ def item_file(bid, n):
     return None, None
 
 
+def mixed_copy(bid, n, path, name):
+    """⌘C videa, u kterého revizor pohnul posuvníky stemů: obraz beze změny (kopie streamu, žádná ztráta),
+    zvuk smíchaný ze stemů podle posuvníků (AAC 320 kb/s). Bez změny mixu jde původní soubor.
+    Vrací (cesta, jméno, 1 když je to smíchaná kopie, jinak 0)."""
+    try:
+        d = library.batch_dir(bid)
+        gains = ((library.load_notes(d).get("mix") or {}).get(str(n)) or {}).get("gains") or {}
+        b, _ = library.get_batch(bid)
+        it = next((x for x in b.get("items", []) if x["n"] == n), None) or {}
+        stems = [(x["name"], os.path.normpath(os.path.join(d, x["file"]))) for x in it.get("stems") or []
+                 if x.get("state") == "ready" and x.get("file")]
+        stems = [(k, f) for k, f in stems if f.startswith(d + os.sep) and os.path.isfile(f)]
+        ffmpeg = config.tool("ffmpeg")
+        if it.get("kind") != "video" or not gains or not stems or not ffmpeg:
+            return path, name, 0
+        st = os.stat(path)
+        key = hashlib.sha1(json.dumps([path, st.st_size, int(st.st_mtime), sorted(gains.items()), stems]).encode("utf-8", "surrogateescape")).hexdigest()[:12]
+        base, ext = os.path.splitext(name or os.path.basename(path))
+        ext = ext if ext.lower() in (".mp4", ".mov", ".m4v") else ".mp4"
+        out = os.path.join(config.config_dir(), "schranka", "mix-" + key, base + " (mix)" + ext)
+        if os.path.isfile(out):
+            return out, os.path.basename(out), 1
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        if shutil.disk_usage(os.path.dirname(out)).free < st.st_size + 2 * 1024 ** 3:
+            return path, name, 0
+        cmd = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-i", path]
+        for _, f in stems:
+            cmd += ["-i", f]
+        chains = ["[%d:a]volume=%gdB[s%d]" % (i + 1, float(gains.get(k, 0)), i) for i, (k, _) in enumerate(stems)]
+        ins = "".join("[s%d]" % i for i in range(len(stems)))
+        tmp = out + ".tmp" + ext
+        for amix in ("amix=inputs=%d:normalize=0:dropout_transition=0" % len(stems),
+                     "amix=inputs=%d:dropout_transition=0,volume=%d" % (len(stems), len(stems))):  # starší ffmpeg bez normalize
+            graph = ";".join(chains + [ins + amix + "[a]"])
+            r = subprocess.run(cmd + ["-filter_complex", graph, "-map", "0:v:0", "-c:v", "copy", "-map", "[a]",
+                                      "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-map_metadata", "0",
+                                      "-movflags", "+faststart", "-shortest", tmp], capture_output=True, timeout=300)
+            if r.returncode == 0 and os.path.isfile(tmp):
+                os.replace(tmp, out)
+                return out, os.path.basename(out), 1
+        log("Kopírování s mixem stemů selhalo:", (r.stderr or b"").decode("utf-8", "replace").strip()[-300:])
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        log("Kopírování s mixem stemů:", e)
+    return path, name, 0
+
+
 def copy_helper():
     """Malý Swift pomocník pro víc souborů ve schránce (osascript umí jen jeden). Přeloží se jednou do configu."""
     src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "macapp", "copyfiles.swift")
@@ -1046,7 +1103,8 @@ def clipboard_ready(paths, names=None):
         want = os.path.basename(p)
         if name and name != want:
             want = os.path.splitext(os.path.basename(name))[0] + os.path.splitext(p)[1]
-        if want == os.path.basename(p) and not os.path.abspath(p).startswith(guarded):
+        # realpath: složka na interním disku může být odkaz na externí (LOCAL/… → /Volumes/T7/…)
+        if want == os.path.basename(p) and not os.path.realpath(p).startswith(guarded):
             out.append(p)
             continue
         st = os.stat(p)

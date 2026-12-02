@@ -576,6 +576,8 @@ a.btn.primary, a.btn.primary:visited { color: var(--on-accent); }
 .mix-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .mix-rows.off { opacity: .45; }
 .mix-row { display: grid; grid-template-columns: 72px 1fr 54px 26px 26px; align-items: center; gap: 6px; height: 34px; }
+.mix-row { margin: 0 -6px; padding: 0 6px; border-radius: 7px; }
+.mix-row.sel { background: color-mix(in srgb, var(--text) 9%, transparent); }
 .mix-row .nm { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mix-row input { width: 100%; accent-color: var(--text); }
 .mix-row output { font: 600 11.5px var(--mono); color: var(--text2); text-align: right; }

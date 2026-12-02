@@ -12,7 +12,11 @@ export const item = () => S.batch && S.batch.items.find((i) => i.n === S.n);
 export const isVideo = () => { const it = item(); return !!it && it.kind === "video" && it.state === "ready"; };
 export const fps = () => fpsOf(item());
 export const frames = () => { const it = item(); return Math.max(1, (it && it.frames) || Math.floor(((it && it.duration) || vid.duration || 0) * fps())); };
-export const curFrame = () => (isVideo() ? Math.min(frameOf(vid.currentTime, fps()), frames() - 1) : 0);
+// Po pauze platí snímek, který je opravdu vidět (WebKit ukazuje často o 1 až 2 snímky dřív, než říká currentTime).
+// Pauza video nepřetáčí: přetočení by WebKit po dalším startu odnesl zpožděním obrazu a stemy by poskočily.
+let held = null;   // { t: currentTime pauzy, f: zobrazený snímek }
+export const curFrame = () => (!isVideo() ? 0 : held && vid.paused && vid.currentTime === held.t ? held.f :
+  Math.min(frameOf(vid.currentTime, fps()), frames() - 1));
 export const curKey = () => `${S.n}:${curFrame()}`;
 export const media = (rel) => `/media/${encodeURIComponent(S.batch.id)}/${rel.split("/").map(encodeURIComponent).join("/")}`;
 
@@ -148,8 +152,24 @@ export function pause(pub = true) {
   if (!isVideo()) return;
   if (rev) return stopReverse(true, pub);
   vid.pause();
-  seekFrame(curFrame(), false);
+  holdShown();
   if (pub) publish({ playing: false });
+}
+// zapamatovat zobrazený snímek pro místo pauzy (případný opožděný snímek po pauze ho ještě upraví v onVideoFrame)
+function holdShown() {
+  if (!vid.paused) return;
+  const f = S.shownFrame >= 0 ? Math.min(S.shownFrame, frames() - 1) : frameOf(vid.currentTime, fps());
+  const h = held = { t: vid.currentTime, f };
+  // WebKit po pauze ještě ukáže jeden až dva opožděné snímky: chytit i ty, ať kresba sedí na to, co je vidět
+  if (!vid.requestVideoFrameCallback) return;
+  const t0 = performance.now();
+  const late = (now, md) => {
+    if (held !== h || !vid.paused || vid.currentTime !== h.t) return;
+    const g = Math.min(Math.round(md.mediaTime * fps()), frames() - 1);
+    if (g !== h.f) { h.f = g; S.shownFrame = g; emit("frame"); updateTime(); }
+    if (performance.now() - t0 < 600) vid.requestVideoFrameCallback(late);
+  };
+  vid.requestVideoFrameCallback(late);
 }
 export function toggle() { if (isVideo()) vid.paused && !rev ? play() : pause(); }
 export function seekFrame(f, pub = true) {
@@ -251,7 +271,10 @@ $("#volume").oninput = (e) => { uVol = +e.target.value; uMuted = uVol === 0; upd
 export function updateTime() {
   const it = item();
   if (!it || it.kind !== "video") { $("#time").textContent = ""; $("#dur").textContent = ""; return; }
-  const f = fps(), d = vid.duration || it.duration || 0, t = vid.currentTime;
+  const f = fps(), d = vid.duration || it.duration || 0;
+  // při přehrávání playhead podle zobrazeného snímku: currentTime ve WebKitu po přetočení chvíli stojí a pak skočí
+  const t = held && vid.paused && vid.currentTime === held.t ? (held.f + 0.5) / f
+    : !vid.paused && vid.requestVideoFrameCallback && S.shownFrame >= 0 ? (S.shownFrame + 0.5) / f : vid.currentTime;
   const pct = d ? Math.min(100, (t / d) * 100) : 0;
   $("#time").textContent = fmtTC(t, f);
   $("#dur").textContent = fmtTC(Math.max(0, d - 0.5 / f), f);
@@ -355,6 +378,7 @@ function onVideoFrame(now, meta) {
   if (!isVideo()) return;
   // mediaTime je přesný čas zobrazeného snímku: zaokrouhlit (floor by u 29,97 fps občas ukázal o snímek dřív)
   const f = Math.min(meta ? Math.round(meta.mediaTime * fps()) : frameOf(vid.currentTime, fps()), frames() - 1);
+  if (vid.paused && held && vid.currentTime === held.t && f !== held.f) { held.f = f; S.shownFrame = f; emit("frame"); updateTime(); return; }
   if (f !== S.shownFrame) {
     const prev = S.shownFrame;
     S.shownFrame = f;
@@ -373,7 +397,7 @@ function loopFrames() {
   vfcPending = true;
   if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(onVideoFrame); else requestAnimationFrame(() => onVideoFrame());
 }
-vid.addEventListener("play", () => { S.shownFrame = curFrame(); updateTime(); loopFrames(); emit("playstate"); });
+vid.addEventListener("play", () => { S.shownFrame = curFrame(); held = null; updateTime(); loopFrames(); emit("playstate"); });
 vid.addEventListener("pause", () => { updateTime(); drawMarks(); emit("playstate"); emit("frame"); });
 vid.addEventListener("seeked", () => { S.shownFrame = curFrame(); updateTime(); if (vid.paused) { drawMarks(); emit("frame"); } clearLoading(); });
 vid.addEventListener("ended", () => { updateTime(); emit("playstate"); emit("frame"); });
@@ -391,12 +415,21 @@ $("#prevF").onclick = () => step(-1);
 $("#nextF").onclick = () => step(1);
 
 // ---------- dva prsty na trackpadu: posun playheadu (jako QuickTime); s ⌘/Ctrl nebo sevřením zoom ----------
-const wheel = { on: false, t: 0, was: false, timer: 0, pubAt: 0 };
+const wheel = { on: false, t: 0, was: false, timer: 0, pubAt: 0, mute: false, last: 0 };
 function wheelEnd() {
   wheel.on = false; wheel.on2 = false;
   if (wheel.was) { vid.currentTime = wheel.t; play(); }
   else { seekFrame(frameOf(wheel.t, fps()), false); publish({ playing: false }); }
 }
+// Mezerník, šipka, klik do osy nebo kreslení uprostřed posunu: gesto tím končí. Trackpad ale posílá dojezdové
+// události ještě skoro vteřinu po zvednutí prstů a každá by video znovu přetočila na místo posunu: po startu
+// přehrávání to bylo vidět i slyšet jako několik poskočení za sebou. Zbytek gesta se proto zahodí.
+function wheelCancel() {
+  if (!wheel.on) return;
+  clearTimeout(wheel.timer);
+  wheel.on = false; wheel.on2 = false; wheel.mute = true;
+}
+on("before-play", wheelCancel);
 // Chrome stránce neřekne, jestli je zapnuté přirozené posouvání, tak se zeptáme Macu, na kterém Pult běží.
 // Po návratu do okna znovu, kdyby se to mezitím přepnulo v Nastavení systému.
 let macNatural = null;
@@ -421,7 +454,14 @@ document.addEventListener("wheel", (e) => {
     S.zoom.x -= dx; S.zoom.y -= dy; applyZoom();
     return;
   }
-  if (!isVideo() || (!wheel.on && Math.abs(dx) <= Math.abs(dy))) return;
+  if (!isVideo()) return;
+  // dojezd zrušeného gesta: události jdou těsně po sobě, nové gesto začne až po pauze
+  const gap = e.timeStamp - wheel.last; wheel.last = e.timeStamp;
+  if (wheel.mute) {
+    if (gap < 200) { e.preventDefault(); return; }
+    wheel.mute = false;
+  }
+  if (!wheel.on && Math.abs(dx) <= Math.abs(dy)) return;
   e.preventDefault(); // jinak by prohlížeč swipem šel na předchozí stránku
   if (!wheel.on) {
     emit("before-play");

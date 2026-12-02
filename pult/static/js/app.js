@@ -1,10 +1,11 @@
 // Pult: hlavní modul (spojení se serverem, navigace, pás položek, zkratky, lidé na pultu).
-const VERSION = "2.18.3";
+const VERSION = "2.18.11";
 import { $, $$, S, store, api, dialog, clientId, clock, esc, icon, on, emit, toast, ago, plural, initials, isTouch, anyDialog, dialogs, closeMenu, menu, fmtTC, dbg, md } from "./core.js";
 import * as P from "./player.js";
 import * as D from "./draw.js";
 import * as N from "./notes.js";
 import * as Mix from "./mix.js";
+import * as Trace from "./trace.js";
 import * as Curves from "./curves.js";
 import { loadBatches, refreshSoon, renderList, pickFiles } from "./side.js";
 import * as Side from "./side.js";
@@ -368,7 +369,8 @@ async function copySelected() {
   const r = await api("POST", "/api/copy-file", { id: S.batch.id, ns: items.map((it) => it.n) }).catch(() => null);
   const cnt = (r && r.count) || items.length;
   if (!r || !r.ok) return toast("Kopírování se nepovedlo (soubor nejde přečíst nebo na disku není místo)", { error: true });
-  toast(cnt === 1 ? "Zkopírováno. Ve Zprávách dej ⌘V" : `Zkopírováno ${cnt} ${cnt < 5 ? "soubory" : "souborů"}. Ve Zprávách dej ⌘V`);
+  const mix = r.mixed ? (cnt === 1 ? " s tvým mixem stemů" : ` (${r.mixed} s tvým mixem stemů)`) : "";
+  toast(cnt === 1 ? `Zkopírováno${mix}. Ve Zprávách dej ⌘V` : `Zkopírováno ${cnt} ${cnt < 5 ? "soubory" : "souborů"}${mix}. Ve Zprávách dej ⌘V`);
 }
 function selectAll() {
   if (!S.batch) return;
@@ -480,6 +482,8 @@ async function handle(m) {
     }
     case "dictation": Dict.onMessage(m); break;
     case "reload": location.reload(); break;
+    case "selftest": if (S.local && /PultApp\//.test(navigator.userAgent)) import("./selftest.js").then((t) => t.run(m)); break;
+    case "trace": if (S.local && /PultApp\//.test(navigator.userAgent)) Trace.dump({ mix: Mix.state(), item: P.item() && P.item().n, rate: S.rate, together: !!S.together }); break;
   }
 }
 let refreshTimer = 0;
@@ -633,11 +637,12 @@ function step(d) {
 
 // ---------- klávesové zkratky ----------
 document.addEventListener("keydown", (e) => {
-  const tag = e.target.tagName, typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target.isContentEditable;
+  const tag = e.target.tagName, typing = (tag === "INPUT" && e.target.type !== "range") || tag === "TEXTAREA" || tag === "SELECT" || e.target.isContentEditable;
   const mod = e.metaKey || e.ctrlKey, k = e.key;
   if (k === "Escape") {
     if (closeMenu()) return;
     if (dialogs.length) { dialogs[dialogs.length - 1](); return; }
+    if (Mix.panelOpen()) { Mix.togglePanel(false); return; }
     if (S.kino) { P.setKino(false); return; }
     if (sel.set.size > 1) { clearSel(); return; }
     if (!wide()) app.classList.remove("drawer-side", "drawer-notes");
@@ -647,6 +652,7 @@ document.addEventListener("keydown", (e) => {
   // Klávesy, které se na české (a jiné) klávesnici píšou jinak, se berou podle fyzické polohy (e.code):
   // čísla barev (na české klávesnici +ěščřž), [ ], \, čárka a tečka.
   const c = e.code || "";
+  if (Mix.keydown(e)) return;
   if (Side.keydown(e)) return;
   if (mod && k.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? D.redo() : D.undo(); return; }
   if (mod && k === "Enter") { e.preventDefault(); N.submit(); return; }
@@ -695,6 +701,7 @@ document.addEventListener("keydown", (e) => {
     case "s": case "S": used(); N.approve(); break;
     case "t": case "T": used(); setTogether(!S.together); break;
     case "g": case "G": used(); P.cycleZones(); break;
+    case "x": case "X": used(); Mix.togglePanel(); break;
     case "p": case "P": used(); D.setTool("pen"); break;
     case "a": case "A": used(); D.setTool("arrow"); break;
     case "o": case "O": used(); D.setTool("ellipse"); break;
@@ -713,6 +720,7 @@ document.addEventListener("keydown", (e) => {
 if ("serviceWorker" in navigator && (location.hostname === "localhost" || location.protocol === "https:" || location.hostname === "127.0.0.1")) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+Trace.init(P.vid);
 dbg("load", VERSION, innerWidth + "x" + innerHeight, isTouch);
 connect();
 
