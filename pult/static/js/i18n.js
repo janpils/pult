@@ -19,7 +19,8 @@ const EN = {
   // obecné
   "Pult": "Pult", "Zrušit": "Cancel", "Uložit": "Save", "Uloženo": "Saved", "Smazat": "Delete", "Smazáno": "Deleted", "Vrátit": "Undo",
   "Otevřít": "Open", "Zavřít (Esc)": "Close (Esc)", "Pokračovat": "Continue", "Začít": "Get started", "Přidat": "Add", "Přidat (Enter)": "Add (Enter)",
-  "Přejmenovat": "Rename", "Zkopírovat": "Copy", "Zkopírováno": "Copied", "Stáhnout": "Download", "Sdílet": "Share", "Sdílet…": "Share…",
+  "Přejmenovat": "Rename", "Zkopírovat": "Copy", "Zkopírováno": "Copied", "Cesta zkopírována": "Path copied", "Cestu se nepodařilo zkopírovat": "Could not copy the path",
+  "Kopírovat cestu jde jen na počítači, kde Pult běží.": "Paths can only be copied on the computer running Pult.", "Zkopírovat soubor / cestu k souboru": "Copy file / file path", "Stáhnout": "Download", "Sdílet": "Share", "Sdílet…": "Share…",
   "Načítám…": "Loading…", "Ukládám": "Saving", "Ověřuji…": "Verifying…", "Odesílám…": "Sending…", "Nahrávám": "Uploading", "Nahráno": "Uploaded",
   "Doporučeno": "Recommended", "Tlačítko": "Button", "teď": "now", "právě začal": "just started", "neznámá chyba": "unknown error",
   "Nastavení": "Settings", "Profil": "Profile", "Knihovna": "Library", "Přehrávání": "Playback", "Diktování": "Dictation", "Tým": "Team",
@@ -235,6 +236,7 @@ const EN = {
 const RX = [
   [/^Přílohu se nepodařilo nahrát: (.*)$/, (m, a) => `Couldn't upload the attachment: ${a}`],
   [/^Zkopírováno (\d+) (soubory|souborů)\. Ve Zprávách dej ⌘V$/, (m, a) => `Copied ${a} files. Paste with ⌘V in Messages`],
+  [/^Zkopírováno cest: (\d+)$/, (m, a) => `${a} paths copied`],
   [/^Vybráno (\d+) \(⌘C zkopíruje\)$/, (m, a) => `${a} selected (⌘C copies)`],
   [/^Claude odklidil „(.+?)“(: .+)?$/, (m, a, b) => `Claude cleared “${a}”${b || ""}`],
   [/^Diktuju do mikrofonu (.+), ne do sluchátek: AirPods by jinak přepnuly do režimu hovoru a hrály roboticky\. Změníš v Nastavení › Diktování\.$/, "Dictating into $1, not the headphones: AirPods would otherwise switch to call mode and sound robotic. Change it in Settings › Dictation."],

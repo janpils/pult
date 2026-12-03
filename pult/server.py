@@ -619,6 +619,11 @@ class Handler(BaseHTTPRequestHandler):
                         files.append((p, name))
                 paths = [p for p, _ in files]
                 return self.send_json({"ok": bool(paths) and copy_files(paths, [n for _, n in files]), "count": len(paths), "mixed": mixed})
+            if path == "/api/copy-path":  # cesta k souboru jako text (⌥⌘C ve Finderu)
+                if not self.need_local():
+                    return
+                paths = [p for p in (item_path(str(body.get("id")), int(n or 0)) for n in (body.get("ns") or [])[:200]) if p]
+                return self.send_json({"ok": bool(paths) and copy_text("\n".join(paths)), "count": len(paths)})
             if path == "/api/trash/empty":
                 if not self.need_local():
                     return
@@ -1144,6 +1149,26 @@ def copy_files(paths, names=None):
         except (OSError, subprocess.SubprocessError):
             return False
     return copy_file(paths[0])
+
+
+def item_path(bid, n):
+    """Cesta k původnímu souboru položky; když už neexistuje, k souboru, který má Pult."""
+    b = library.load_json(os.path.join(library.batch_dir(bid), "batch.json"), {})
+    src = next((it.get("source") for it in b.get("items", []) if it.get("n") == n), None)
+    return src if src and os.path.isfile(src) else item_file(bid, n)[0]
+
+
+def copy_text(text):
+    """Text do systémové schránky."""
+    try:
+        if config.IS_MAC:  # LC_CTYPE: server z launchd nemá jazyk a pbcopy by rozbil háčky a čárky
+            return subprocess.run(["/usr/bin/pbcopy"], input=text.encode("utf-8"), env={**os.environ, "LC_CTYPE": "UTF-8"}, timeout=10).returncode == 0
+        if config.IS_WIN:
+            return subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $args[0]", text],
+                                  capture_output=True, timeout=10, creationflags=library.NO_WINDOW).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
 
 
 def copy_file(path):

@@ -1,5 +1,5 @@
 // Pult: hlavní modul (spojení se serverem, navigace, pás položek, zkratky, lidé na pultu).
-const VERSION = "2.18.18";
+const VERSION = "2.18.19";
 import { $, $$, S, store, api, dialog, clientId, clock, esc, icon, on, emit, toast, ago, plural, initials, isTouch, anyDialog, dialogs, closeMenu, menu, fmtTC, dbg, md } from "./core.js";
 import * as P from "./player.js";
 import * as D from "./draw.js";
@@ -372,6 +372,16 @@ async function copySelected() {
   const mix = r.mixed ? (cnt === 1 ? " s tvým mixem stemů" : ` (${r.mixed} s tvým mixem stemů)`) : "";
   toast(cnt === 1 ? `Zkopírováno${mix}. Ve Zprávách dej ⌘V` : `Zkopírováno ${cnt} ${cnt < 5 ? "soubory" : "souborů"}${mix}. Ve Zprávách dej ⌘V`);
 }
+// ⌥⌘C: cesta k původnímu souboru jako text, stejně jako ve Finderu (víc souborů = každý na vlastním řádku)
+async function copyPaths() {
+  if (!S.batch) return;
+  const items = selected().length ? selected() : [P.item()].filter(Boolean);
+  if (!items.length) return;
+  if (!S.local) return toast("Kopírovat cestu jde jen na počítači, kde Pult běží.");
+  const r = await api("POST", "/api/copy-path", { id: S.batch.id, ns: items.map((it) => it.n) }).catch(() => null);
+  if (!r || !r.ok) return toast("Cestu se nepodařilo zkopírovat", { error: true });
+  toast(r.count === 1 ? "Cesta zkopírována" : `Zkopírováno cest: ${r.count}`, { ms: 1400 });
+}
 function selectAll() {
   if (!S.batch) return;
   sel.set = new Set(S.batch.items.map((it) => it.n));
@@ -656,6 +666,7 @@ document.addEventListener("keydown", (e) => {
   if (Side.keydown(e)) return;
   if (mod && k.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? D.redo() : D.undo(); return; }
   if (mod && k === "Enter") { e.preventDefault(); N.submit(); return; }
+  if (mod && e.altKey && !e.shiftKey && c === "KeyC") { e.preventDefault(); copyPaths(); return; }
   if (mod && !e.shiftKey && c === "KeyC" && !String(getSelection() || "")) { e.preventDefault(); copySelected(); return; }
   if (mod && !e.shiftKey && c === "KeyA") { e.preventDefault(); selectAll(); return; }
   if (mod && (c === "Digit0" || c === "Equal" || c === "Minus" || k === "+" || k === "-")) {
