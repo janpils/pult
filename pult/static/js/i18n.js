@@ -97,7 +97,7 @@ const EN = {
   "Přepis diktátu ještě neskončil. Zkus odeslat za chvilku.": "Dictation is still being transcribed. Try sending in a moment.",
   "Claude": "Claude",
   // diktování
-  "Diktovat": "Dictate", "Diktuji": "Dictating", "Přepisuji…": "Transcribing…", "Diktovat připomínky mikrofonem (D)": "Dictate notes with the microphone (D)",
+  "Diktovat": "Dictate", "Diktuji": "Dictating", "Zapínám…": "Starting…", "Přepisuji…": "Transcribing…", "Diktovat připomínky mikrofonem (D)": "Dictate notes with the microphone (D)",
   "Diktuji · vypnout (D)": "Dictating · turn off (D)", "Vypnout diktování (D)": "Turn off dictation (D)", "Dokončuji přepis diktátu…": "Finishing transcription…",
   "Přiložit obrázek nebo video (nebo ho sem přetáhni či vlož ⌘V)": "Attach an image or video (or drag it here or paste with ⌘V)",
   "Přiložit jde jen obrázek nebo video.": "You can only attach images or videos.", "Přílohy se nenahrály, zkus to znovu.": "The attachments didn't upload, try again.",

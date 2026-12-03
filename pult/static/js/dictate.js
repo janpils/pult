@@ -4,8 +4,9 @@
 // přesně ke snímku, kde začal mluvit. Přepis dělá Whisper na počítači s Pultem, nic nejde na internet.
 import { $, S, api, clientId, toast, emit, on, dbg, store } from "./core.js";
 import * as P from "./player.js";
+import { note } from "./trace.js";
 
-const st = { on: false, stream: null, ctx: null, proc: null, seg: null, started: 0, sr: 48000,
+const st = { on: false, early: [], opening: false, live: false, pressed: 0, stream: null, ctx: null, proc: null, seg: null, started: 0, sr: 48000,
   floor: -60, speechMs: 0, quietMs: 0, onset: 0, pending: new Set(), uiTimer: 0 };
 const BUF = 2048;  // vzorků na jedno zpracování (~43 ms)
 
@@ -13,7 +14,7 @@ const dict = () => (S.settings && S.settings.dictation) || null;
 export const isOn = () => st.on;
 export const busy = () => st.on || st.pending.size > 0;
 
-export function toggle() { st.on ? stop() : start(); }
+export function toggle() { if (st.opening) return; st.on ? stop() : start(); }
 
 async function start() {
   if (!S.batch) return toast("Nejdřív otevři dávku.");
@@ -26,35 +27,59 @@ async function start() {
   const d = dict();
   if (!d || !d.ready) return toast((d && d.reason) || "Diktování není připravené. Řekni Claudovi „zapni v Pultu diktování“.", { ms: 6000, error: true });
   if (!S.me.name) { emit("need-name"); return; }
-  st.ctx = new AC();  // hned při kliknutí: iPad jinak zvuk nepustí
-  try {
+  st.pressed = performance.now(); st.live = false; st.opening = true;
+  st.native = await nativeMic();
+  if (!st.native) st.ctx = new AC();  // hned při kliknutí: iPad jinak zvuk nepustí
+  if (!st.native) try {
     st.stream = await openMic();
   } catch (e) {
+    st.opening = false;
     try { st.ctx.close(); } catch {}
     st.ctx = null;
     return toast(e && e.name === "NotAllowedError" ? "Prohlížeč nepovolil mikrofon. Povol ho u adresy Pultu (ikona zámku vlevo v adresním řádku)." : "Mikrofon nejde zapnout: " + (e && e.message), { error: true, ms: 6000 });
   }
+  st.opening = false;
   st.on = true;
   api("POST", "/api/dict-claim", { from: clientId, by: S.me.name }).catch(() => {});  // tvoje další zařízení diktování vypnou
   st.started = performance.now();
-  if (st.ctx.state === "suspended") await st.ctx.resume().catch(() => {});
-  st.sr = st.ctx.sampleRate;
-  // přímo vzorky z mikrofonu: přesný čas každého vzorku (nahrávač prohlížeče na začátku úseků ztrácí zvuk)
-  const src = st.ctx.createMediaStreamSource(st.stream);
-  st.proc = st.ctx.createScriptProcessor(BUF, 1, 1);
-  st.proc.onaudioprocess = (e) => onAudio(e.inputBuffer.getChannelData(0));
-  src.connect(st.proc);
-  st.proc.connect(st.ctx.destination);  // výstup je ticho, jen aby zpracování běželo
+  if (st.native) st.sr = st.native.rate;
+  else {
+    if (st.ctx.state === "suspended") await st.ctx.resume().catch(() => {});
+    st.sr = st.ctx.sampleRate;
+    // přímo vzorky z mikrofonu: přesný čas každého vzorku (nahrávač prohlížeče na začátku úseků ztrácí zvuk)
+    const src = st.ctx.createMediaStreamSource(st.stream);
+    st.proc = st.ctx.createScriptProcessor(BUF, 1, 1);
+    st.proc.onaudioprocess = (e) => onAudio(e.inputBuffer.getChannelData(0));
+    src.connect(st.proc);
+    st.proc.connect(st.ctx.destination);  // výstup je ticho, jen aby zpracování běželo
+  }
   newSegment();
+  for (const f of st.early.splice(0)) onAudio(f);  // co aplikace nahrála, než se diktování stihlo rozběhnout
   st.uiTimer = setInterval(() => timerUi(performance.now()), 250);
   api("POST", "/api/dictation/warm", {}).catch(() => {});  // model se načte, zatímco člověk začne mluvit
   ui();
   if (!seenHint()) toast("Diktuji. Mluv, kdy chceš: přepis se objeví v připomínkách u snímku, kde začneš mluvit. Vypneš klávesou D. Nejlíp se sluchátky.", { ms: 6000 });
 }
+// Nativní Pult.app na Macu se sluchátky přes Bluetooth: nahrává aplikace sama, mimo WebKit (proč, je v Pult.swift).
+// Vrátí null, když se má použít mikrofon prohlížeče (reproduktory, jiné zařízení, ručně vybraný mikrofon).
+async function nativeMic() {
+  const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pultMic;
+  if (!h || store.get("mic", "auto") !== "auto") return null;
+  window.pultMicData = (b64) => {
+    const bin = atob(b64), n = bin.length >> 1, f = new Float32Array(n);
+    for (let i = 0; i < n; i++) f[i] = (((bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8)) << 16) >> 16) / 32768;
+    st.opening ? st.early.push(f) : onAudio(f);
+  };
+  st.early = [];
+  try { return await h.postMessage("start"); } catch { return null; }
+}
 // Mikrofon: Bluetooth sluchátka (AirPods) při zapnutém mikrofonu přepnou do režimu hovoru a hrají
 // roboticky a v nízké kvalitě. Proto se diktuje do vestavěného mikrofonu, když je k dispozici
 // (Nastavení › Diktování › Mikrofon to umí změnit). Volba se pamatuje v prohlížeči (pult.mic).
+// Potlačení ozvěny je potřeba jen u reproduktorů. Se sluchátky přes Bluetooth ho WebKit na Macu dělá tak, že
+// sluchátka přepne do režimu hovoru, i když se nahrává do mikrofonu Macu: start diktování pak trval 2 až 3 vteřiny.
 const AUDIO = { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 };
+const audioOpts = () => (S.avOut && S.avOut.bluetooth ? { ...AUDIO, echoCancellation: false } : AUDIO);
 export const BT_MIC = /airpods|bluetooth|headset|hands-?free|buds|beats|bose|jabra|wh-1000|wf-1000|hfp/i;
 const BUILTIN_MIC = /macbook|built-?in|vestav|intern|ipad|iphone (micro|mikro)/i;
 export async function mics() {
@@ -62,16 +87,26 @@ export async function mics() {
 }
 async function openMic() {
   const want = store.get("mic", "auto");
-  const open = (id) => navigator.mediaDevices.getUserMedia({ audio: id ? { ...AUDIO, deviceId: { exact: id } } : AUDIO });
+  const opts = audioOpts();
+  const open = (id) => navigator.mediaDevices.getUserMedia({ audio: id ? { ...opts, deviceId: { exact: id } } : opts });
   let list = await mics();
   if (want !== "auto" && want !== "default" && list.some((d) => d.deviceId === want)) return open(want).catch(() => open());
   if (want === "default") return open();
-  // automaticky: bez názvů (prohlížeč je ukáže až po prvním povolení) nejdřív otevřít výchozí a zjistit, co to je
+  // Automaticky. WebKit nepozná výchozí mikrofon (ani pořadím v seznamu), otevřením výchozího by se přepnula
+  // sluchátka. Proto rovnou vestavěný, když jsou na výběr jen on a Bluetooth; jiný připojený mikrofon má přednost.
+  const isBuiltin = (d) => d.deviceId !== "default" && BUILTIN_MIC.test(d.label) && !BT_MIC.test(d.label);
+  const direct = () => {
+    const b = list.find(isBuiltin);
+    return b && list.some((d) => BT_MIC.test(d.label)) && list.every((d) => d.deviceId === "default" || d === b || BT_MIC.test(d.label)) ? b : null;
+  };
+  const b = direct();
+  if (b) try { return await open(b.deviceId); } catch {}
+  // bez názvů nejdřív otevřít výchozí a zjistit, co to je
   let s = null;
   if (!list.some((d) => d.label)) { s = await open(); list = await mics(); }
   const def = list.find((d) => d.deviceId === "default") || list[0];
   const curLabel = s ? ((s.getAudioTracks()[0] || {}).label || "") : (def ? def.label : "");
-  const builtin = list.find((d) => d.deviceId !== "default" && BUILTIN_MIC.test(d.label) && !BT_MIC.test(d.label));
+  const builtin = list.find(isBuiltin);
   if (BT_MIC.test(curLabel) && builtin) {
     if (s) s.getTracks().forEach((t) => t.stop());
     dbg("dict: mikrofon " + builtin.label + " místo " + curLabel);
@@ -86,11 +121,12 @@ export async function stop() {
   if (!st.on) return;
   st.on = false;
   clearInterval(st.uiTimer);
+  if (st.native) window.webkit.messageHandlers.pultMic.postMessage("stop").catch(() => {});
   try { st.proc.onaudioprocess = null; st.proc.disconnect(); } catch {}
   closeSegment();
   try { st.stream.getTracks().forEach((t) => t.stop()); } catch {}
   try { st.ctx.close(); } catch {}
-  st.stream = st.ctx = st.proc = null;
+  st.stream = st.ctx = st.proc = st.native = null;
   ui();
 }
 
@@ -117,6 +153,15 @@ function logPosition(seg, t) {
 // každých ~43 ms: uložit vzorky, změřit hlasitost (kdy se mluví; práh se přizpůsobí hluku v místnosti)
 function onAudio(data) {
   if (!st.on) return;
+  // Než mikrofon naběhne, chodí samé nuly. „Diktuji“ se ukáže, až když opravdu snímá (nejpozději po 4 s).
+  if (!st.live) {
+    const now = performance.now();
+    if (!data.some((x) => x !== 0) && now - st.pressed < 4000) return;
+    st.live = true; st.started = now; newSegment();
+    const tr = st.stream && st.stream.getAudioTracks()[0];
+    note("diktování", "mikrofon snímá po", Math.round(now - st.pressed), st.native ? st.native.name + " (aplikace)" : tr ? tr.label : "");
+    ui();
+  }
   if (!st.seg) newSegment();
   let seg = st.seg;
   if (S.batch && seg.bid !== S.batch.id) { closeSegment(); newSegment(); seg = st.seg; }
@@ -167,10 +212,14 @@ async function wav16k(seg) {
 }
 function wavAt(pcm, rate) {
   const n = pcm.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  // bez potlačení ozvěny systém nezesiluje tichý mikrofon: pro přepis ho srovnat tady
+  let peak = 0;
+  for (let i = 0; i < n; i++) { const a = Math.abs(pcm[i]); if (a > peak) peak = a; }
+  const gain = peak > 0.001 && peak < 0.5 ? Math.min(8, 0.7 / peak) : 1;
   const w = (i, s) => { for (let k = 0; k < s.length; k++) v.setUint8(i + k, s.charCodeAt(k)); };
   w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, pcm[i] * gain)); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
   return new Blob([buf], { type: "audio/wav" });
 }
 
@@ -230,10 +279,11 @@ export function ui() {
     x.classList.toggle("on", st.on);
     x.title = st.on ? "Diktuji · vypnout (D)" : "Diktovat připomínky mikrofonem (D)";
   }
-  $("#micLabel").textContent = st.on ? "Diktuji" : st.pending.size ? "Přepisuji…" : "Diktovat";
+  const say = st.live ? "Diktuji" : "Zapínám…";
+  $("#micLabel").textContent = st.on ? say : st.pending.size ? "Přepisuji…" : "Diktovat";
   pill.hidden = !st.on && !st.pending.size;
-  pill.classList.toggle("rec", st.on);
-  $("#dictState").textContent = st.on ? "Diktuji" : "Přepisuji…";
+  pill.classList.toggle("rec", st.on && st.live);
+  $("#dictState").textContent = st.on ? say : "Přepisuji…";
   $("#dictTime").hidden = !st.on;
   $("#dictPend").textContent = st.on && st.pending.size ? `· přepisuji ${st.pending.size}` : "";
   if (!st.on) b.style.setProperty("--lvl", "0");

@@ -4,6 +4,8 @@
 import Cocoa
 import WebKit
 import UserNotifications
+import AVFoundation
+import CoreAudio
 
 let info = Bundle.main.infoDictionary ?? [:]
 let pultURL = URL(string: (info["PultURL"] as? String) ?? "http://localhost:7858/")!
@@ -21,6 +23,68 @@ func isLocal(_ url: URL?) -> Bool {
     return u.host == pultURL.host && (u.port ?? 80) == (pultURL.port ?? 80)
 }
 
+// MIC>
+// Mikrofon pro diktování se sluchátky přes Bluetooth. WebKit při zapnutí mikrofonu přepne sluchátka do režimu
+// hovoru (i když nahrává mikrofon Macu), zvuk se na 2 vteřiny zasekává a první slova zmizí. Tady se nahrává
+// vestavěný mikrofon přímo, sluchátek se to nedotkne. Bez Bluetooth sluchátek nahrává dál WebKit (potlačí ozvěnu).
+final class Mic: NSObject, WKScriptMessageHandlerWithReply, AVCaptureAudioDataOutputSampleBufferDelegate {
+    weak var web: WKWebView?
+    let allowed: (WKFrameInfo) -> Bool
+    private let q = DispatchQueue(label: "cz.pult.mic")
+    private var session: AVCaptureSession?
+    private var buf = Data()
+    init(allowed: @escaping (WKFrameInfo) -> Bool) { self.allowed = allowed }
+
+    static func outputIsBluetooth() -> Bool {
+        var dev = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &dev) == noErr else { return false }
+        var t = UInt32(0); size = UInt32(MemoryLayout<UInt32>.size)
+        a.mSelector = kAudioDevicePropertyTransportType
+        guard AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &t) == noErr else { return false }
+        return t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE
+    }
+    static func builtIn() -> AVCaptureDevice? {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInMicrophone], mediaType: .audio, position: .unspecified).devices
+            .first { $0.transportType == Int32(bitPattern: kAudioDeviceTransportTypeBuiltIn) && !$0.isSuspended }
+    }
+
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage, replyHandler reply: @escaping (Any?, String?) -> Void) {
+        guard allowed(m.frameInfo) else { return reply(nil, "not allowed") }
+        if (m.body as? String) == "stop" { stop(); return reply(true, nil) }
+        guard Mic.outputIsBluetooth(), let dev = Mic.builtIn() else { return reply(nil, "use web") }
+        AVCaptureDevice.requestAccess(for: .audio) { ok in
+            guard ok else { return DispatchQueue.main.async { reply(nil, "denied") } }
+            self.q.async {
+                let s = AVCaptureSession(), out = AVCaptureAudioDataOutput()
+                guard let i = try? AVCaptureDeviceInput(device: dev), s.canAddInput(i), s.canAddOutput(out) else { return DispatchQueue.main.async { reply(nil, "failed") } }
+                s.addInput(i); s.addOutput(out)
+                out.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+                                     AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
+                out.setSampleBufferDelegate(self, queue: self.q)
+                self.session?.stopRunning()
+                self.session = s; self.buf = Data()
+                s.startRunning()
+                DispatchQueue.main.async { reply(["rate": 48000, "name": dev.localizedName], nil) }
+            }
+        }
+    }
+    func stop() { q.async { self.session?.stopRunning(); self.session = nil; self.buf = Data() } }
+
+    func captureOutput(_ o: AVCaptureOutput, didOutput sb: CMSampleBuffer, from c: AVCaptureConnection) {
+        guard session != nil, let b = CMSampleBufferGetDataBuffer(sb) else { return }
+        let n = CMBlockBufferGetDataLength(b)
+        var d = Data(count: n)
+        let st = d.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(b, atOffset: 0, dataLength: n, destination: $0.baseAddress!) }
+        guard st == noErr else { return }
+        buf.append(d)
+        guard buf.count >= 4096 else { return }  // 2048 vzorků, ~43 ms
+        let s = buf.base64EncodedString(); buf = Data()
+        DispatchQueue.main.async { self.web?.evaluateJavaScript("window.pultMicData&&pultMicData('\(s)')", completionHandler: nil) }
+    }
+}
+// <MIC
+
 final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
@@ -33,6 +97,7 @@ final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
     var askedPermission = false
     var unseen = 0  // nové dávky, na které ses ještě nepodíval: číslo na ikoně v Docku zůstane, dokud okno neotevřeš
     var activity: NSObjectProtocol?
+    let mic = Mic(allowed: { f in f.isMainFrame && f.securityOrigin.host == pultURL.host && f.securityOrigin.port == (pultURL.port ?? 80) })
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
@@ -41,7 +106,9 @@ final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
         if #available(macOS 12.3, *) { cfg.preferences.isElementFullscreenEnabled = true }
+        cfg.userContentController.addScriptMessageHandler(mic, contentWorld: .page, name: "pultMic")
         web = WKWebView(frame: .zero, configuration: cfg)
+        mic.web = web
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = false
@@ -160,6 +227,8 @@ final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
         w.loadHTMLString("<html><body style='background:#0b0b0b;color:#9a9a98;font:15px -apple-system;display:grid;place-items:center;height:96vh'>\(msg)</body></html>", baseURL: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.load() }
     }
+    // nová stránka nebo pád obsahu: mikrofon nesmí zůstat zapnutý
+    func webView(_ w: WKWebView, didCommit nav: WKNavigation!) { mic.stop() }
     func webView(_ w: WKWebView, didFinish nav: WKNavigation!) {
         guard isLocal(w.url), w.url?.scheme != "about" else { return }
         retries = 0
@@ -177,7 +246,7 @@ final class Pult: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
             if err == nil { try? FileManager.default.removeItem(at: f); self.load() }
         }
     }
-    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { load() }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { mic.stop(); load() }
 
     func startServer() {
         guard let py = info["PultPython"] as? String, let cli = info["PultCLI"] as? String else { return }

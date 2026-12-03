@@ -8,7 +8,7 @@ import threading
 import time
 
 APP_NAME = "Pult"
-VERSION = "2.18.16"
+VERSION = "2.18.18"
 DEFAULT_PORT = 7858  # P-U-L-T na klávesnici telefonu
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
