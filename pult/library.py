@@ -942,7 +942,7 @@ def set_label(bid, label):
 def comment_order(nt):
     """Pořadí, v jakém komentáře vznikaly, u každé položky zvlášť (1, 2, 3…)."""
     order, per = {}, {}
-    for c in sorted(nt["comments"].values(), key=lambda c: (c.get("at") or "", c.get("id"))):
+    for c in sorted(nt["comments"].values(), key=lambda c: c.get("at") or ""):  # stejná vteřina (diktování): pořadí, v jakém přibyly
         per[c["n"]] = per.get(c["n"], 0) + 1
         order[c["id"]] = per[c["n"]]
     return order

@@ -118,8 +118,10 @@ function entries() {
   }
   out.push(...groups.values());
   for (const c of Object.values(S.notes.comments)) out.push({ type: "c", ...c });
+  // Ve stejném čase videa zůstává pořadí, v jakém komentáře přibyly: novější pod starším. Neřadí se podle `at`:
+  // právě napsaný komentář ho má z prohlížeče (UTC), ostatní ze serveru (místní čas), a nový by skočil nad ně.
   return out.sort((a, b) => a.n - b.n || (a.frame == null ? -1 : a.frame) - (b.frame == null ? -1 : b.frame) ||
-    (a.type === b.type ? 0 : a.type === "d" ? -1 : 1) || String(a.at).localeCompare(String(b.at)));
+    (a.type === b.type ? 0 : a.type === "d" ? -1 : 1));
 }
 
 export function render() {
@@ -139,7 +141,7 @@ export function render() {
   const names = new Map(S.batch.items.map((x) => [x.n, x]));
   // pořadí, v jakém komentáře vznikaly (u každé položky zvlášť): video se pouští víckrát, seznam je ale podle času ve videu
   const order = new Map(), per = new Map();
-  for (const c of Object.values(S.notes.comments).sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)))) {
+  for (const c of Object.values(S.notes.comments)) {
     per.set(c.n, (per.get(c.n) || 0) + 1); order.set(c.id, per.get(c.n));
   }
   for (const e of shown) {
