@@ -169,7 +169,7 @@ def cmd_add(a):
            "url": base().replace("127.0.0.1", "localhost") + "/#" + bid,
            "items": [{"n": it["n"], "kind": it["kind"], "name": it["name"], "state": it.get("state"),
                       "error": it.get("error")} for it in b["items"]],
-           "next": "Run `pult wait %s` in the background (Claude Code: Bash with run_in_background): when the user sends "
+           "next": T3_NEXT if t3_delivers(bid) else "Run `pult wait %s` in the background (Claude Code: Bash with run_in_background): when the user sends "
                    "a review with feedback, the command exits and prints it, so it lands straight in this chat. If they only "
                    "approve or delete the batch, it stays silent on purpose (nothing wakes the chat)." % bid}
     nostems = [it["n"] for it in b["items"] if it["kind"] == "video" and not it.get("stems") and it.get("audio") is not False]
@@ -341,11 +341,33 @@ def answer_text(qs):
     return "\n\n".join(out)
 
 
+T3_NEXT = ("Nothing to wait for: do NOT run `pult wait`. Pult itself sends the review (and answers to your questions) into this "
+           "T3 Code chat as a new message, even hours later. If the user only approves or deletes the batch, it stays silent on purpose.")
+
+
+def t3_delivers(bid):
+    """Dávka patří chatu v T3 Code, ze kterého se příkaz pouští: revizi doručí server, čekat na ni nemá smysl
+    (T3 procesy chatu po chvíli nečinnosti vypíná a Claude Code ukončí čekání na pozadí po dvou hodinách)."""
+    me = os.environ.get("T3CODE_THREAD_ID")
+    if not me or not os.path.exists(library.T3_BIN) or not server_up():
+        return False
+    d = library.batch_dir(bid)
+    with library.lock:
+        b = library.load_json(os.path.join(d, "batch.json"), {})
+        if b and not (b.get("origin") or {}).get("t3_thread"):  # dávka z doby před doručováním přes T3: převezme ji tenhle chat
+            b["origin"] = {**(b.get("origin") or {}), "t3_thread": me}
+            library.save_json(os.path.join(d, "batch.json"), b)
+    return bool(b) and b["origin"]["t3_thread"] == me
+
+
 def cmd_ask(a):
     """Otázka od Clauda do Pultu; uživatel odpoví přímo tam. --wait počká na odpověď (pusť na pozadí)."""
     if a.text == "-":
         a.text = sys.stdin.read()
     q = ask_one(a.batch, a.text, a.item or 0, a.choice)
+    if t3_delivers(a.batch):
+        print(json.dumps({"batch": a.batch, "question": q, "next": T3_NEXT}, ensure_ascii=False, indent=1))
+        return
     if not a.wait:
         print(json.dumps({"batch": a.batch, "question": q, "next": "The user answers in Pult. `pult wait %s` (running in the background) "
                           "ends with the answer, or run `pult ask ... --wait` next time." % a.batch}, ensure_ascii=False, indent=1))
@@ -381,7 +403,8 @@ def cmd_note(a):
 def origin():
     """Odkud dávka přišla: chat Claude Code (aby revize došla zpátky do něj)."""
     o = {"session": os.environ.get("CLAUDE_CODE_SESSION_ID"), "host_session": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID"),
-         "cwd": os.getcwd() if os.environ.get("CLAUDECODE") else None}
+         "cwd": os.getcwd() if os.environ.get("CLAUDECODE") else None,
+         "t3_thread": os.environ.get("T3CODE_THREAD_ID")}  # chat v T3 Code: revizi tam pošle přímo server Pultu
     return {k: v for k, v in o.items() if v} or None
 
 
@@ -479,6 +502,9 @@ def cmd_wait(a):
     d = library.batch_dir(bid)
     if not os.path.isdir(d):
         sys.exit("Batch %s does not exist." % bid)
+    if t3_delivers(bid):
+        print(T3_NEXT + " No need to mention this to the user.")
+        return
     seen = {r["name"] for r in library.reviews(include_archived=True) if r.get("batch") == bid}
     answered = {k: (q.get("answer") or {}).get("at") for k, q in answers_of(bid).items()}
     mark = os.path.join(d, library.WAITING)

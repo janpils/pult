@@ -1230,6 +1230,90 @@ def emit(msg):
         broadcast({"type": "batches", "batch": msg.get("batch")})
 
 
+def t3_send(thread, text):
+    """Zpráva do chatu v T3 Code (zaneprázdněný chat ji dostane jako další v pořadí)."""
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9:._%-]{5,250}$", thread or ""):
+        return False
+    try:
+        r = subprocess.run([library.T3_BIN, "thread", "send", thread, "-"], input=text, capture_output=True, text=True, encoding="utf-8",
+                           timeout=60, env={**os.environ, "LC_ALL": "en_US.UTF-8"})
+    except (OSError, subprocess.SubprocessError) as e:
+        log("T3:", e)
+        return False
+    if r.returncode != 0:
+        log("T3: zpráva do chatu neprošla:", (r.stderr or r.stdout or "").strip()[-200:])
+    return r.returncode == 0
+
+
+def t3_courier():
+    """Revize a odpovědi na otázky pošle do chatu v T3 Code, ze kterého dávka přišla. Na rozdíl od `pult wait`
+    nezávisí na tom, jestli proces chatu ještě běží. Když T3 neběží, zkouší to po minutě znovu."""
+    from datetime import datetime, timedelta  # noqa: PLC0415
+
+    import cli  # noqa: PLC0415  (text revize je stejný jako u pult wait)
+    mine, scanned, retry = {}, 0, {}
+
+    def waits(d):  # dávku hlídá běžící `pult wait` (chat spuštěný před touhle verzí): doručí ji sám
+        m = library.load_json(os.path.join(d, library.WAITING), {})
+        return m.get("by") == "wait" and library.waiting(d) and cli.pid_alive(m.get("pid"))
+
+    def send(key, thread, text):
+        ok = t3_send(thread, text)
+        if ok:
+            retry.pop(key, None)
+        else:
+            retry[key] = time.time() + 60
+        return ok
+
+    while True:
+        time.sleep(3)
+        try:
+            if not os.path.exists(library.T3_BIN):
+                time.sleep(60)
+                continue
+            if time.time() - scanned > 15:
+                mine = {}
+                for n in os.listdir(library.davky()):
+                    b = library.load_json(os.path.join(library.davky(), n, "batch.json"), None)
+                    th = ((b or {}).get("origin") or {}).get("t3_thread")
+                    if th and b.get("status") != "dismissed":
+                        mine[n] = th
+                        d = library.batch_dir(n)
+                        if b.get("status") == "open" and not retry and not waits(d):  # Pult ukáže „Claude čeká na revizi“
+                            library.save_json(os.path.join(d, library.WAITING), {"pid": os.getpid(), "since": library.now_iso(), "by": "t3"})
+                scanned = time.time()
+            if not mine:
+                continue
+            fresh = (datetime.now() - timedelta(days=3)).isoformat(timespec="seconds")
+            for r in library.reviews():
+                bid, key = r.get("batch"), r["name"]
+                if bid not in mine or (r.get("submitted") or "") < fresh or library.delivered(r["folder"]) or retry.get(key, 0) > time.time():
+                    continue
+                if waits(library.batch_dir(bid)) or not library.claim_review(r["folder"]):
+                    continue
+                if send(key, mine[bid], cli.review_text(bid, r)):
+                    library.set_working(bid, r["name"])
+                    log("Revize poslaná do chatu v T3:", r["name"])
+                else:
+                    os.remove(os.path.join(r["folder"], library.DELIVERED))
+            for bid, th in mine.items():
+                d = library.batch_dir(bid)
+                qs = [q for q in library.load_json(os.path.join(d, "batch.json"), {}).get("questions") or [] if (q.get("answer") or {}).get("at")]
+                if not qs:
+                    continue
+                sent = library.load_json(os.path.join(d, "t3-answers.json"), {})
+                new = [q for q in qs if sent.get(q["id"]) != q["answer"]["at"]]
+                settled = (datetime.now() - timedelta(seconds=4)).isoformat(timespec="seconds")  # víc odpovědí po sobě pošle najednou
+                if not new or max(q["answer"]["at"] for q in new) > settled or retry.get("q" + bid, 0) > time.time():
+                    continue
+                if waits(d) or send("q" + bid, th, "The user answered your question%s in Pult (batch %s):\n\n%s\n\nAct on it. The review itself comes "
+                                    "separately, also as a message here." % ("s" if len(new) > 1 else "", bid, cli.answer_text(new))):
+                    library.save_json(os.path.join(d, "t3-answers.json"), {**sent, **{q["id"]: q["answer"]["at"] for q in new}})
+        except Exception as e:  # noqa: BLE001
+            log("T3:", e)
+            time.sleep(15)
+
+
 def housekeeping():
     inbox = library.Inbox(emit)
     last_clean = 0
@@ -1380,6 +1464,8 @@ def main():
     write_pid()
     threading.Thread(target=library.worker, args=(emit,), daemon=True).start()
     threading.Thread(target=housekeeping, daemon=True).start()
+    if not os.environ.get("PULT_NO_T3"):
+        threading.Thread(target=t3_courier, daemon=True).start()
     library.requeue_unfinished()
     dictation.start(broadcast)
     if config.IS_MAC:

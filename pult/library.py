@@ -381,12 +381,13 @@ def create_batch(title, origin=None):
     os.makedirs(os.path.join(d, "thumb"))
     b = {"id": bid, "title": title[:200], "created": now_iso(), "status": "open", "items": [], "submissions": []}
     if isinstance(origin, dict) and origin:
-        b["origin"] = {k: str(origin.get(k) or "")[:1000] for k in ("session", "host_session", "cwd") if origin.get(k)}
+        b["origin"] = {k: str(origin.get(k) or "")[:1000] for k in ("session", "host_session", "cwd", "t3_thread") if origin.get(k)}
     save_json(os.path.join(d, "batch.json"), b)
     return bid
 
 
 WAITING = "claude-waiting.json"
+T3_BIN = os.environ.get("PULT_T3") or os.path.expanduser("~/.t3/bin/t3")  # příkaz T3 Code (zprávy do chatů)
 
 
 def waiting(bid_or_dir):

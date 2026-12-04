@@ -86,12 +86,14 @@ pult ask BATCH_ID -i 2 "Is the zoom on #02 too fast?"                          #
 ```
 
 - The question shows in the Claude box in Pult with an answer field (and buttons for `-c` options). Markdown works.
-- When the user answers, your background `pult wait` ends and prints the answer. Act on it, then **run `pult wait BATCH_ID` again in the background**, because the review itself is still to come.
+- When the user answers (T3 Code: the answer arrives as a new message), your background `pult wait` ends and prints the answer. Act on it, then **run `pult wait BATCH_ID` again in the background**, because the review itself is still to come.
 - Answers also come back in `revize.md` (section "Odpovědi na tvoje otázky").
 - `pult ask … --wait` waits for that one answer (run it in the background) when you have no `pult wait` running.
 - Ask only what you really need, one question per thing, short and concrete.
 
 ## Reviews straight into this chat (`pult wait`)
+
+**In T3 Code there is nothing to run.** Pult sends the review, and answers to your questions, into the chat as a new message by itself, even hours later. `pult add` says so in `next`: then skip `pult wait` and just finish your turn. Everywhere else:
 
 Right after `pult add`, run this **in the background** if your agent can (Claude Code: Bash with `run_in_background: true`; Codex and others: a background or long-running terminal task):
 
