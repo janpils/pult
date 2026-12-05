@@ -193,7 +193,7 @@ export function goEdge(end) { if (!isVideo()) return; if (!vid.paused) vid.pause
 // L: dopředu a každým stiskem rychleji 1× → 1,5× → 2× → 3× → 4× (na maximu zůstane). J: pozpátku 1× → 2× → 4×. K: stop.
 // Pozpátku prohlížeč video přehrát neumí, takže se plynule převíjí skoky po snímcích (bez zvuku).
 let rev = null;
-const SHUTTLE = [1, 1.5, 2, 3, 4];
+const SHUTTLE = [1, 1.5, 2];  // L dokola 1× → 1,5× → 2× → 1×
 const rateText = (r) => String(r).replace(".", ",") + "×";
 export const reversing = () => !!rev;
 export function shuttle(dir) {
@@ -201,7 +201,7 @@ export function shuttle(dir) {
   if (dir > 0) {
     const from = rev || vid.paused ? 0 : S.rate;
     stopReverse(false);
-    setRate(SHUTTLE.find((r) => r > from + 1e-6) || SHUTTLE[SHUTTLE.length - 1]);
+    setRate(SHUTTLE.find((r) => r > from + 1e-6) || SHUTTLE[0]);
     if (vid.paused) play();
     toast(`▶ ${rateText(S.rate)}`, { ms: 900 });
   } else {
